@@ -5,7 +5,7 @@ import {
   TransactionBuilder,
   Keypair,
   Horizon
-} from 'stellar-sdk';
+} from '@stellar/stellar-sdk';
 import * as readline from 'readline';
 import { STELLAR_NETWORKS } from './constants';
 import { CustodyClient } from './custody';
@@ -718,7 +718,7 @@ async function runCreatePool(args: string[], deps: CliDeps = {}): Promise<void> 
   const lpAsset = new LiquidityPoolAsset(sortedAssetA, sortedAssetB, fee);
   let poolId = '';
   try {
-    const { getLiquidityPoolId } = require('stellar-sdk');
+    const { getLiquidityPoolId } = require('@stellar/stellar-sdk');
     poolId = getLiquidityPoolId('constant_product', {
       assetA: sortedAssetA,
       assetB: sortedAssetB,

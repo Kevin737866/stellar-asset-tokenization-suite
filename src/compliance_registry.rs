@@ -84,8 +84,8 @@ pub struct ComplianceRule {
     pub min_verification_level: u32,
     pub requires_accreditation: bool,
     pub max_amount: i128,
-    /// 0 = highest priority, 255 = lowest priority
-    pub priority: u8,
+    /// 0 = highest priority; larger values are lower priority.
+    pub priority: u32,
 }
 
 /// Issue #122: An external compliance check submitted by a delegated third-party
@@ -144,12 +144,12 @@ pub struct ComplianceRegistry;
 fn utc_calendar(timestamp: u64) -> (i64, u32) {
     let z = (timestamp / SECONDS_PER_DAY) as i64 + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;                                     // [0, 146096]
+    let doe = z - era * 146_097; // [0, 146096]
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365; // [0, 399]
     let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);                // [0, 365]
-    let mp = (5 * doy + 2) / 153;                                    // [0, 11]
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };                    // [1, 12]
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
+    let mp = (5 * doy + 2) / 153; // [0, 11]
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }; // [1, 12]
     (if m <= 2 { y + 1 } else { y }, m as u32)
 }
 
@@ -221,6 +221,7 @@ impl ComplianceRegistry {
             min_verification_level: 1,
             requires_accreditation: false,
             max_amount: 1_000_000,
+            priority: 0,
         });
         rules.push_back(ComplianceRule {
             rule_id: Symbol::new(&env, "reg_d"),
@@ -231,6 +232,7 @@ impl ComplianceRegistry {
             min_verification_level: 2,
             requires_accreditation: true,
             max_amount: 5_000_000,
+            priority: 1,
         });
         rules.push_back(ComplianceRule {
             rule_id: Symbol::new(&env, "reg_s"),
@@ -241,6 +243,7 @@ impl ComplianceRegistry {
             min_verification_level: 1,
             requires_accreditation: false,
             max_amount: 10_000_000,
+            priority: 2,
         });
         env.storage()
             .instance()
@@ -518,7 +521,11 @@ impl ComplianceRegistry {
         let result = Self::check_compliance_internal(env.clone(), from.clone(), to.clone(), amount);
 
         env.events().publish(
-            (Symbol::new(&env, "compliance_check"), from.clone(), to.clone()),
+            (
+                Symbol::new(&env, "compliance_check"),
+                from.clone(),
+                to.clone(),
+            ),
             (amount, result),
         );
 
@@ -557,7 +564,11 @@ impl ComplianceRegistry {
         );
 
         env.events().publish(
-            (Symbol::new(&env, "compliance_check"), from.clone(), to.clone()),
+            (
+                Symbol::new(&env, "compliance_check"),
+                from.clone(),
+                to.clone(),
+            ),
             (amount, result),
         );
 
@@ -652,7 +663,7 @@ impl ComplianceRegistry {
             let from_kyc = Self::get_kyc_status(env.clone(), from.clone());
             let to_kyc = Self::get_kyc_status(env.clone(), to.clone());
 
-            if from_kyc.aml_flags.len() > 0 || to_kyc.aml_flags.len() > 0 {
+            if !from_kyc.aml_flags.is_empty() || !to_kyc.aml_flags.is_empty() {
                 return false;
             }
 
@@ -683,100 +694,96 @@ impl ComplianceRegistry {
         }
 
         // 6. Regulatory rules — always enforced, independent of transfer_restrictions flag
-        if !Self::evaluate_regulatory_rules(env.clone(), from.clone(), to.clone(), amount) {
-            return false;
-        }
-
-        true
+        Self::evaluate_regulatory_rules(env.clone(), from.clone(), to.clone(), amount)
     }
 
     fn evaluate_regulatory_rules(env: Env, from: Address, to: Address, amount: i128) -> bool {
-    let rules: Vec<ComplianceRule> = env
-        .storage()
-        .instance()
-        .get(&Symbol::new(&env, "compliance_rules"))
-        .unwrap_or(Vec::new(&env));
+        let rules: Vec<ComplianceRule> = env
+            .storage()
+            .instance()
+            .get(&Symbol::new(&env, "compliance_rules"))
+            .unwrap_or(Vec::new(&env));
 
-    let from_kyc = Self::get_kyc_status(env.clone(), from);
-    let to_kyc = Self::get_kyc_status(env.clone(), to);
-    let from_jurisdiction = from_kyc.jurisdiction.clone();
-    let to_jurisdiction = to_kyc.jurisdiction.clone();
+        let from_kyc = Self::get_kyc_status(env.clone(), from);
+        let to_kyc = Self::get_kyc_status(env.clone(), to);
+        let from_jurisdiction = from_kyc.jurisdiction.clone();
+        let to_jurisdiction = to_kyc.jurisdiction.clone();
 
-    // Collect active rules that apply to this transfer
-    let mut applicable = Vec::new(&env);
-    for rule in rules.iter() {
-        if rule.is_active
-            && Self::rule_applies_to_transfer(
-                &env,
-                &rule,
-                from_jurisdiction.clone(),
-                to_jurisdiction.clone(),
-            )
-        {
-            applicable.push_back(rule.clone());
-        }
-    }
-
-    if applicable.is_empty() {
-        return true;
-    }
-
-    // Sort by priority ascending (0 = highest priority first)
-    let len = applicable.len();
-    for i in 0..len {
-        for j in 0..(len - i - 1) {
-            let a = applicable.get(j).unwrap();
-            let b = applicable.get(j + 1).unwrap();
-            if a.priority > b.priority {
-                applicable.set(j, b);
-                applicable.set(j + 1, a);
+        // Collect active rules that apply to this transfer
+        let mut applicable = Vec::new(&env);
+        for rule in rules.iter() {
+            if rule.is_active
+                && Self::rule_applies_to_transfer(
+                    &env,
+                    &rule,
+                    from_jurisdiction.clone(),
+                    to_jurisdiction.clone(),
+                )
+            {
+                applicable.push_back(rule.clone());
             }
         }
-    }
 
-    // Highest priority rule decides
-    let mut final_result = true;
-    let mut winner_id: Option<Symbol> = None;
-    let mut is_first = true;
-
-    for rule in applicable.iter() {
-        let mut passes = true;
-
-        if from_kyc.verification_level < rule.min_verification_level
-            || to_kyc.verification_level < rule.min_verification_level
-        {
-            passes = false;
+        if applicable.is_empty() {
+            return true;
         }
 
-        if rule.requires_accreditation && (!from_kyc.is_accredited || !to_kyc.is_accredited) {
-            passes = false;
-        }
-
-        if amount > rule.max_amount {
-            passes = false;
-        }
-
-        if is_first {
-            final_result = passes;
-            winner_id = Some(rule.rule_id.clone());
-            is_first = false;
-        } else if passes != final_result {
-            // Conflict detected — higher priority already won
-            if let Some(ref winner) = winner_id {
-                env.events().publish(
-                    (
-                        Symbol::new(&env, "rule_conflict_detected"),
-                        winner.clone(),
-                        rule.rule_id.clone(),
-                    ),
-                    (rule.priority, amount),
-                );
+        // Sort by priority ascending (0 = highest priority first)
+        let len = applicable.len();
+        for i in 0..len {
+            for j in 0..(len - i - 1) {
+                let a = applicable.get(j).unwrap();
+                let b = applicable.get(j + 1).unwrap();
+                if a.priority > b.priority {
+                    applicable.set(j, b);
+                    applicable.set(j + 1, a);
+                }
             }
         }
-    }
 
-    final_result
-}
+        // Highest priority rule decides
+        let mut final_result = true;
+        let mut winner_id: Option<Symbol> = None;
+        let mut is_first = true;
+
+        for rule in applicable.iter() {
+            let mut passes = true;
+
+            if from_kyc.verification_level < rule.min_verification_level
+                || to_kyc.verification_level < rule.min_verification_level
+            {
+                passes = false;
+            }
+
+            if rule.requires_accreditation && (!from_kyc.is_accredited || !to_kyc.is_accredited) {
+                passes = false;
+            }
+
+            if amount > rule.max_amount {
+                passes = false;
+            }
+
+            if is_first {
+                final_result = passes;
+                winner_id = Some(rule.rule_id.clone());
+                is_first = false;
+            } else if passes != final_result {
+                // Conflict detected — higher priority already won
+                if let Some(ref winner) = winner_id {
+                    env.events().publish(
+                        (
+                            Symbol::new(&env, "rule_conflict_detected"),
+                            winner.clone(),
+                            rule.rule_id.clone(),
+                        ),
+                        (rule.priority, amount),
+                    );
+                }
+            }
+        }
+
+        final_result
+    }
     fn rule_applies_to_transfer(
         env: &Env,
         rule: &ComplianceRule,
@@ -790,7 +797,7 @@ impl ComplianceRegistry {
         }
         let unknown = Symbol::new(env, "UNKNOWN");
         if from_jurisdiction == unknown || to_jurisdiction == unknown {
-            return rule.jurisdictions.len() > 0;
+            return !rule.jurisdictions.is_empty();
         }
         false
     }
@@ -840,7 +847,7 @@ impl ComplianceRegistry {
             }
 
             // AML flags and high risk score block outbound operations
-            if kyc.aml_flags.len() > 0 {
+            if !kyc.aml_flags.is_empty() {
                 return false;
             }
             if kyc.risk_score >= 8 {
@@ -854,13 +861,8 @@ impl ComplianceRegistry {
             .get(&Symbol::new(&env, "transfer_restrictions"))
             .unwrap_or(false);
 
-        if transfer_restrictions
-            && !Self::check_transfer_limits(env.clone(), participant.clone(), amount)
-        {
-            return false;
-        }
-
-        true
+        !(transfer_restrictions
+            && !Self::check_transfer_limits(env.clone(), participant.clone(), amount))
     }
 
     pub fn check_transfer_limits(env: Env, user: Address, amount: i128) -> bool {
@@ -938,7 +940,9 @@ impl ComplianceRegistry {
         let current_time = env.ledger().timestamp();
         let limits = Self::effective_limits(&env, limits, &user, current_time);
 
-        amount <= limits.remaining_daily && amount <= limits.remaining_monthly && amount <= limits.remaining_annual
+        amount <= limits.remaining_daily
+            && amount <= limits.remaining_monthly
+            && amount <= limits.remaining_annual
     }
 
     /// Applies the calendar-aligned resets to `limits` (Issue #113).
@@ -1194,7 +1198,11 @@ impl ComplianceRegistry {
             .set(&Symbol::new(&env, "external_checks"), &checks);
 
         env.events().publish(
-            (Symbol::new(&env, "external_check_submitted"), delegate, user),
+            (
+                Symbol::new(&env, "external_check_submitted"),
+                delegate,
+                user,
+            ),
             (result, evidence_hash, timestamp),
         );
     }
@@ -1219,7 +1227,12 @@ impl ComplianceRegistry {
     // ── Issue #123: configurable risk score thresholds ────────────────────────
 
     /// Set risk score thresholds for a specific asset type. Admin-only.
-    pub fn set_risk_thresholds(env: Env, auth: Address, asset_type: Symbol, thresholds: RiskThresholds) {
+    pub fn set_risk_thresholds(
+        env: Env,
+        auth: Address,
+        asset_type: Symbol,
+        thresholds: RiskThresholds,
+    ) {
         crate::shared_admin::require_admin(&env, &auth);
 
         Self::check_version(&env);
@@ -1236,7 +1249,10 @@ impl ComplianceRegistry {
 
         env.events().publish(
             (Symbol::new(&env, "risk_thresholds_set"), asset_type),
-            (thresholds.max_risk_score, thresholds.require_aml_clearance_above),
+            (
+                thresholds.max_risk_score,
+                thresholds.require_aml_clearance_above,
+            ),
         );
     }
 
@@ -1269,7 +1285,12 @@ impl ComplianceRegistry {
     /// - `SUSPICIOUS_ACTIVITY` — entries logged as `suspicious`
     ///
     /// The date window (`end - start`) must not exceed 90 days (in seconds).
-    pub fn generate_report(env: Env, report_type: Symbol, start: u64, end: u64) -> ComplianceReport {
+    pub fn generate_report(
+        env: Env,
+        report_type: Symbol,
+        start: u64,
+        end: u64,
+    ) -> ComplianceReport {
         // Validate the date range.
         if end <= start {
             panic_with_error!(&env, ComplianceError::InvalidDateRange);

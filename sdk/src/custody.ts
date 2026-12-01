@@ -1,5 +1,6 @@
-import { Server, TransactionBuilder, Networks, Operation, Asset, Keypair, Account } from '@stellar/stellar-base';
-import { Horizon } from '@stellar/stellar-sdk';
+import { TransactionBuilder, Networks, Operation, Asset, Keypair, Account, Address, nativeToScVal, xdr } from '@stellar/stellar-sdk';
+import type { HorizonApi } from '@stellar/stellar-sdk/lib/horizon/horizon_api';
+import { Server as HorizonServer } from '@stellar/stellar-sdk/lib/horizon/server';
 import axios from 'axios';
 import BigNumber from 'bignumber.js';
 import { RWASDKError, ContractError, VerificationFailedError, InsufficientBondError } from './errors';
@@ -129,7 +130,7 @@ export interface ProofData {
 }
 
 export class CustodyClient {
-    private server: Server;
+    private server: HorizonServer;
     private contractId: string;
     private networkPassphrase: string;
     private logger: Logger;
@@ -141,7 +142,7 @@ export class CustodyClient {
     ) {
         validateNonEmptyString(contractId, 'contractId');
         validateServerUrl(serverUrl, 'serverUrl');
-        this.server = new Server(serverUrl);
+        this.server = new HorizonServer(serverUrl);
         this.contractId = contractId;
         this.networkPassphrase = networkPassphrase;
         this.logger = createLogger('CustodyClient');
@@ -150,7 +151,7 @@ export class CustodyClient {
     async registerCustodian(
         signerKeypair: Keypair,
         profile: CustodianProfile
-    ): Promise<Horizon.SubmitTransactionResponse> {
+    ): Promise<HorizonApi.SubmitTransactionResponse> {
         validateNonEmptyString(profile.name, 'name');
         validateNonEmptyString(profile.jurisdiction, 'jurisdiction');
         validateNonEmptyString(profile.licenseNumber, 'licenseNumber');
@@ -158,8 +159,8 @@ export class CustodyClient {
         validateNonEmptyString(profile.insuranceProvider, 'insuranceProvider');
         this.logger.info('Registering custodian', { name: profile.name, address: signerKeypair.publicKey() });
         const account = await this.server.loadAccount(signerKeypair.publicKey());
-        
-        const verificationTypes = profile.verificationTypes.map(type => 
+
+        const verificationTypes = profile.verificationTypes.map(type =>
             new TransactionBuilder(account, { networkPassphrase: this.networkPassphrase, fee: DEFAULT_FEE_RATE.toString() })
                 .addOperation(Operation.invokeContractFunction({
                     contract: this.contractId,
@@ -178,9 +179,9 @@ export class CustodyClient {
                 .build()
         );
 
-        const transaction = new TransactionBuilder(account, { 
-            networkPassphrase: this.networkPassphrase, 
-            fee: DEFAULT_FEE_RATE.toString() 
+        const transaction = new TransactionBuilder(account, {
+            networkPassphrase: this.networkPassphrase,
+            fee: DEFAULT_FEE_RATE.toString()
         })
             .addOperation(Operation.invokeContractFunction({
                 contract: this.contractId,
@@ -209,16 +210,16 @@ export class CustodyClient {
         assetId: string,
         proofData: ProofData,
         signatures: string[]
-    ): Promise<Horizon.SubmitTransactionResponse> {
+    ): Promise<HorizonApi.SubmitTransactionResponse> {
         validateNonEmptyString(assetId, 'assetId');
         this.logger.info('Submitting attestation', { assetId, custodian: signerKeypair.publicKey() });
         const account = await this.server.loadAccount(signerKeypair.publicKey());
-        
+
         const attestation: CustodyAttestation = {
             assetId: assetId,
             custodian: signerKeypair.publicKey(),
-            location: proofData.iotData?.location ? 
-                `${proofData.iotData.location.lat},${proofData.iotData.location.lng}` : 
+            location: proofData.iotData?.location ?
+                `${proofData.iotData.location.lat},${proofData.iotData.location.lng}` :
                 'unknown',
             condition: 'verified',
             value: '0',
@@ -234,9 +235,9 @@ export class CustodyClient {
             expiresAt: Date.now() + (DEFAULT_CUSTODY_EXPIRY_DAYS * DAY_IN_MILLISECONDS),
         };
 
-        const transaction = new TransactionBuilder(account, { 
-            networkPassphrase: this.networkPassphrase, 
-            fee: DEFAULT_FEE_RATE.toString() 
+        const transaction = new TransactionBuilder(account, {
+            networkPassphrase: this.networkPassphrase,
+            fee: DEFAULT_FEE_RATE.toString()
         })
             .addOperation(Operation.invokeContractFunction({
                 contract: this.contractId,
@@ -263,10 +264,10 @@ export class CustodyClient {
         try {
             const latestAttestation = await this.getLatestAttestation(tokenAddress);
             const alerts = await this.getCustodyAlerts();
-            
-            const isValid = latestAttestation ? 
-                latestAttestation.isValid && 
-                Date.now() < latestAttestation.expiresAt : 
+
+            const isValid = latestAttestation ?
+                latestAttestation.isValid &&
+                Date.now() < latestAttestation.expiresAt :
                 false;
 
             const relevantAlerts = alerts
@@ -280,7 +281,7 @@ export class CustodyClient {
             this.logger.info('Asset backing verified', { tokenAddress, isValid });
             return {
                 isValid: isValid,
-                latestAttestation: latestAttestation,
+                latestAttestation: latestAttestation ?? undefined,
                 alerts: relevantAlerts,
                 insuranceStatus: latestAttestation?.insuranceStatus || 'unknown'
             };
@@ -301,15 +302,15 @@ export class CustodyClient {
         reason: string,
         bondAmount: string,
         evidenceHash: string
-    ): Promise<Horizon.SubmitTransactionResponse> {
+    ): Promise<HorizonApi.SubmitTransactionResponse> {
         validateNonEmptyString(reason, 'reason');
         validateAmount(bondAmount, 'bondAmount');
         this.logger.info('Initiating dispute', { attestationId, challenger: signerKeypair.publicKey(), reason });
         const account = await this.server.loadAccount(signerKeypair.publicKey());
-        
-        const transaction = new TransactionBuilder(account, { 
-            networkPassphrase: this.networkPassphrase, 
-            fee: DEFAULT_FEE_RATE.toString() 
+
+        const transaction = new TransactionBuilder(account, {
+            networkPassphrase: this.networkPassphrase,
+            fee: DEFAULT_FEE_RATE.toString()
         })
             .addOperation(Operation.invokeContractFunction({
                 contract: this.contractId,
@@ -345,7 +346,7 @@ export class CustodyClient {
         assetId: string,
         claimReason: string,
         evidenceHash: string
-    ): Promise<Horizon.SubmitTransactionResponse> {
+    ): Promise<HorizonApi.SubmitTransactionResponse> {
         validateAddress(assetId, 'assetId');
         validateNonEmptyString(claimReason, 'claimReason');
         validateNonEmptyString(evidenceHash, 'evidenceHash');
@@ -406,11 +407,11 @@ export class CustodyClient {
     }
 
     private async getLatestAttestation(assetId: string): Promise<CustodyAttestation | null> {
-        return null;
+        throw new ContractError('Latest-attestation lookup is not implemented.');
     }
 
     private async getCustodyAlerts(): Promise<[string, string][]> {
-        return [];
+        throw new ContractError('Custody-alert lookup is not implemented.');
     }
 
     private calculateProofHash(proofData: ProofData): string {
@@ -429,56 +430,56 @@ export class CustodyClient {
 
     private buildMetadata(proofData: ProofData): Record<string, string> {
         const metadata: Record<string, string> = {};
-        
+
         if (proofData.iotData) {
             metadata.iot_monitored = 'true';
             metadata.last_iot_reading = proofData.iotData.timestamp.toString();
         }
-        
+
         if (proofData.satelliteImagery) {
             metadata.satellite_verified = 'true';
             metadata.satellite_timestamp = proofData.satelliteImagery.timestamp.toString();
         }
-        
+
         if (proofData.legalVerification) {
             metadata.legal_verified = proofData.legalVerification.verificationStatus;
         }
-        
+
         return metadata;
     }
 
-    private encodeAddress(address: string): Buffer[] {
+    private encodeAddress(address: string): xdr.ScVal[] {
         if (typeof address !== 'string' || address.length === 0) {
             throw new Error('Invalid address: must be a non-empty string');
         }
-        return [Buffer.from(address, 'utf8')];
+        return [new Address(address).toScVal()];
     }
 
-    private encodeString(str: string): Buffer[] {
+    private encodeString(str: string): xdr.ScVal[] {
         if (typeof str !== 'string') {
             throw new Error('Invalid string: must be a string');
         }
-        return [Buffer.from(str, 'utf8')];
+        return [xdr.ScVal.scvString(str)];
     }
 
-    private encodeStringArray(arr: string[]): Buffer[] {
+    private encodeStringArray(arr: string[]): xdr.ScVal[] {
         if (!Array.isArray(arr)) {
             throw new Error('Invalid array: must be an array of strings');
         }
-        return [Buffer.from(JSON.stringify(arr), 'utf8')];
+        return [nativeToScVal(arr)];
     }
 
-    private encodeNumber(num: number): Buffer[] {
+    private encodeNumber(num: number): xdr.ScVal[] {
         if (typeof num !== 'number' || !Number.isFinite(num)) {
             throw new Error('Invalid number: must be a finite number');
         }
-        return [Buffer.from(num.toString(), 'utf8')];
+        return [nativeToScVal(num, { type: 'i128' })];
     }
 
-    private encodeCustodyAttestation(attestation: CustodyAttestation): Buffer[] {
+    private encodeCustodyAttestation(attestation: CustodyAttestation): xdr.ScVal[] {
         if (!attestation || typeof attestation !== 'object') {
             throw new Error('Invalid attestation: must be an object');
         }
-        return [Buffer.from(JSON.stringify(attestation), 'utf8')];
+        return [nativeToScVal(attestation)];
     }
 }

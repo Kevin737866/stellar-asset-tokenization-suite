@@ -1,9 +1,6 @@
 #![cfg(test)]
 
-use soroban_sdk::{
-    testutils::Address as _,
-    Address, Env, Map, Symbol,
-};
+use soroban_sdk::{testutils::Address as _, Address, Env, Map, Symbol};
 
 use crate::{
     compliance_registry::{ComplianceRegistry, ComplianceRegistryClient},
@@ -26,12 +23,12 @@ fn setup() -> TestEnv {
     let admin = Address::generate(&env);
 
     // Deploy compliance registry
-    let compliance_id = env.register_contract(None, ComplianceRegistry);
+    let compliance_id = env.register(ComplianceRegistry, ());
     let compliance = ComplianceRegistryClient::new(&env, &compliance_id);
     compliance.initialize(&admin, &admin, &false, &false); // kyc_required = false for simplicity
 
     // Deploy RWA token
-    let token_id = env.register_contract(None, RWAToken);
+    let token_id = env.register(RWAToken, ());
     let token = RWATokenClient::new(&env, &token_id);
     token.initialize(
         &admin,
@@ -49,7 +46,12 @@ fn setup() -> TestEnv {
     let token: RWATokenClient<'static> = unsafe { core::mem::transmute(token) };
     let compliance: ComplianceRegistryClient<'static> = unsafe { core::mem::transmute(compliance) };
 
-    TestEnv { env, admin, token, compliance }
+    TestEnv {
+        env,
+        admin,
+        token,
+        compliance,
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -71,11 +73,11 @@ fn holder_count_follows_mints_and_transfers() {
     t.token.mint(&t.admin, &alice, &100i128);
     assert_eq!(t.token.get_holder_count(), 2);
 
-    t.token.transfer(&t.admin, &alice, &bob, &40i128);
+    t.token.transfer(&alice, &bob, &40i128);
     // Alice still holds 60, so both of them remain holders.
     assert_eq!(t.token.get_holder_count(), 3);
 
-    t.token.transfer(&t.admin, &alice, &bob, &60i128);
+    t.token.transfer(&alice, &bob, &60i128);
     // Alice is back to zero and is no longer a holder.
     assert_eq!(t.token.get_holder_count(), 2);
 }

@@ -1,15 +1,11 @@
 #![cfg(test)]
 
-use soroban_sdk::{
-    testutils::Address as _,
-    Address, Env, Map, Symbol, Vec,
-};
+use soroban_sdk::{testutils::Address as _, Address, Env, Map, Symbol, Vec};
 
 use crate::{
     compliance_registry::{ComplianceRegistry, ComplianceRegistryClient},
     dividend_distributor::{
-        DividendConfig, DividendDistributor, DividendDistributorClient,
-        DEFAULT_MIN_CLAIM_WINDOW,
+        DividendConfig, DividendDistributor, DividendDistributorClient, DEFAULT_MIN_CLAIM_WINDOW,
     },
     rwa_token::{RWAToken, RWATokenClient},
     secondary_market::{MarketConfig, SecondaryMarket, SecondaryMarketClient},
@@ -37,19 +33,19 @@ fn deploy() -> Deployed {
     let attacker = Address::generate(&env);
 
     // Compliance registry
-    let compliance_id = env.register_contract(None, ComplianceRegistry);
+    let compliance_id = env.register(ComplianceRegistry, ());
     let compliance = ComplianceRegistryClient::new(&env, &compliance_id);
     compliance.initialize(&admin, &admin, &false, &false);
 
     // Dividend distributor
-    let dist_id = env.register_contract(None, DividendDistributor);
+    let dist_id = env.register(DividendDistributor, ());
     let dist = DividendDistributorClient::new(&env, &dist_id);
     let mut currencies = Vec::new(&env);
     currencies.push_back(Symbol::new(&env, "USDC"));
     dist.initialize(&admin, &admin, &currencies);
 
     // RWA token
-    let token_id = env.register_contract(None, RWAToken);
+    let token_id = env.register(RWAToken, ());
     let token = RWATokenClient::new(&env, &token_id);
     token.initialize(
         &admin,
@@ -64,7 +60,7 @@ fn deploy() -> Deployed {
     );
 
     // Secondary market (uses shared_admin admin key after #187)
-    let market_id = env.register_contract(None, SecondaryMarket);
+    let market_id = env.register(SecondaryMarket, ());
     let market = SecondaryMarketClient::new(&env, &market_id);
     market.initialize(
         &admin,
@@ -115,6 +111,7 @@ fn dividend_config(d: &Deployed) -> DividendConfig {
         fee_rate: 0,
         fee_recipient: d.admin.clone(),
         min_claim_window: DEFAULT_MIN_CLAIM_WINDOW,
+        allow_in_kind_distributions: false,
     }
 }
 
@@ -126,11 +123,15 @@ fn check_admin_returns_true_for_admin_and_false_for_others() {
     env.mock_all_auths();
     let admin = Address::generate(&env);
     let attacker = Address::generate(&env);
+    let contract_id = env.register(ComplianceRegistry, ());
 
-    crate::shared_admin::write_admin(&env, &admin, &admin);
-
-    assert!(crate::shared_admin::check_admin(&env, &admin));
-    assert!(!crate::shared_admin::check_admin(&env, &attacker));
+    env.as_contract(&contract_id, || {
+        crate::shared_admin::write_admin(&env, &admin, &admin);
+    });
+    env.as_contract(&contract_id, || {
+        assert!(crate::shared_admin::check_admin(&env, &admin));
+        assert!(!crate::shared_admin::check_admin(&env, &attacker));
+    });
 }
 
 #[test]
@@ -138,8 +139,11 @@ fn check_admin_returns_false_when_not_initialized() {
     let env = Env::default();
     env.mock_all_auths();
     let admin = Address::generate(&env);
+    let contract_id = env.register(ComplianceRegistry, ());
 
-    assert!(!crate::shared_admin::check_admin(&env, &admin));
+    env.as_contract(&contract_id, || {
+        assert!(!crate::shared_admin::check_admin(&env, &admin));
+    });
 }
 
 #[test]
@@ -149,12 +153,18 @@ fn require_admin_panics_for_non_admin_while_check_admin_returns_false() {
     env.mock_all_auths();
     let admin = Address::generate(&env);
     let attacker = Address::generate(&env);
+    let contract_id = env.register(ComplianceRegistry, ());
 
-    crate::shared_admin::write_admin(&env, &admin, &admin);
-    assert!(!crate::shared_admin::check_admin(&env, &attacker));
-
-    // check_admin returned false without panicking; require_admin must hard-fail.
-    crate::shared_admin::require_admin(&env, &attacker);
+    env.as_contract(&contract_id, || {
+        crate::shared_admin::write_admin(&env, &admin, &admin);
+    });
+    let is_admin = env.as_contract(&contract_id, || {
+        crate::shared_admin::check_admin(&env, &attacker)
+    });
+    assert!(!is_admin);
+    env.as_contract(&contract_id, || {
+        crate::shared_admin::require_admin(&env, &attacker);
+    });
 }
 
 // ── cross-contract: admin-gated calls must reject non-admins ─────────────────
@@ -224,11 +234,7 @@ fn admin_ops_succeed_across_contracts() {
             aml_flags: Vec::new(&d.env),
         },
     );
-    assert!(
-        compliance
-            .get_kyc_status(&d.attacker)
-            .is_verified
-    );
+    assert!(compliance.get_kyc_status(&d.attacker).is_verified);
 
     let dist = DividendDistributorClient::new(&d.env, &d.dist_id);
     dist.register_currency_token(&d.admin, &d.currency_symbol, &d.currency);

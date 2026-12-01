@@ -1,6 +1,6 @@
 use soroban_sdk::{
-    contract, contracterror, contractimpl, contracttype, log, panic_with_error, token::TokenClient,
-    Address, Env, Map, Symbol, Vec,
+    contract, contracterror, contractimpl, contracttype, panic_with_error, token::TokenClient,
+    Address, Env, Symbol, Vec,
 };
 
 use crate::compliance_registry::ComplianceRegistryClient;
@@ -259,7 +259,7 @@ impl SecondaryMarket {
             panic_with_error!(&env, MarketError::AlreadyInitialized);
         }
 
-        if fee_rate_bps < 0 || fee_rate_bps > 10000 {
+        if !(0..=10000).contains(&fee_rate_bps) {
             panic_with_error!(&env, MarketError::InvalidParameters);
         }
 
@@ -267,7 +267,7 @@ impl SecondaryMarket {
             panic_with_error!(&env, MarketError::InvalidParameters);
         }
 
-        if max_price_deviation_bps < 0 || max_price_deviation_bps > 10000 {
+        if !(0..=10000).contains(&max_price_deviation_bps) {
             panic_with_error!(&env, MarketError::InvalidParameters);
         }
 
@@ -856,9 +856,14 @@ impl SecondaryMarket {
         let mut slices_left = num_slices;
 
         while slices_left > 0 && remaining > 0 {
-            let this_slice = if slice_size < remaining { slice_size } else { remaining };
+            let this_slice = if slice_size < remaining {
+                slice_size
+            } else {
+                remaining
+            };
 
-            let best = match Self::best_opposing_order(&env, &token_address, resting_is_bid, &taker) {
+            let best = match Self::best_opposing_order(&env, &token_address, resting_is_bid, &taker)
+            {
                 Some(order) => order,
                 None => break,
             };
@@ -877,7 +882,11 @@ impl SecondaryMarket {
                 break;
             }
 
-            let fill = if available < this_slice { available } else { this_slice };
+            let fill = if available < this_slice {
+                available
+            } else {
+                this_slice
+            };
 
             Self::settle_fill(&env, &taker, &mut best.clone(), fill, &config);
 
@@ -1488,7 +1497,7 @@ impl SecondaryMarket {
             return;
         }
 
-        if kept.len() == 0 {
+        if kept.is_empty() {
             env.storage().persistent().remove(&level_key);
             // Drop the now-empty price level.
             let prices = Self::read_prices(env, &token, is_bid);
@@ -1601,20 +1610,18 @@ impl SecondaryMarket {
         }
 
         let book = Self::get_order_book(env.clone(), token.clone());
-        let levels = if is_bid {
-            book.bids
-        } else {
-            book.asks
-        };
+        let levels = if is_bid { book.bids } else { book.asks };
 
         let best_price = match levels.get(0) {
             Some(l) => l.price,
-            None => return OrderBookDepth {
-                best_price: 0,
-                total_amount: 0,
-                order_count: 0,
-                levels: Vec::new(&env),
-            },
+            None => {
+                return OrderBookDepth {
+                    best_price: 0,
+                    total_amount: 0,
+                    order_count: 0,
+                    levels: Vec::new(&env),
+                }
+            }
         };
 
         let mut included = Vec::<OrderBookLevel>::new(&env);
@@ -1624,13 +1631,13 @@ impl SecondaryMarket {
         for level in levels.iter() {
             let in_range = if is_bid {
                 // Bids: include prices >= best_price * (1 - range_bps / 10000)
-                let min_price = best_price
-                    .saturating_sub((best_price * price_range_bps as i128) / 10000i128);
+                let min_price =
+                    best_price.saturating_sub((best_price * price_range_bps as i128) / 10000i128);
                 level.price >= min_price
             } else {
                 // Asks: include prices <= best_price * (1 + range_bps / 10000)
-                let max_price = best_price
-                    .saturating_add((best_price * price_range_bps as i128) / 10000i128);
+                let max_price =
+                    best_price.saturating_add((best_price * price_range_bps as i128) / 10000i128);
                 level.price <= max_price
             };
             if in_range {
@@ -1690,15 +1697,15 @@ impl SecondaryMarket {
     }
     // --- Private Logics ---
 
-    fn check_trading_halt(env: &Env, config: &MarketConfig, token: &Address) {
+    fn check_trading_halt(env: &Env, config: &MarketConfig, _token: &Address) {
         // Halt during dividend record dates
         // This requires the DividendDistributor to provide a `is_record_date_active(token)` method
         // For now, placeholder check
-        let distributor = DividendDistributorClient::new(env, &config.dividend_distributor);
+        let _distributor = DividendDistributorClient::new(env, &config.dividend_distributor);
         // if distributor.is_record_date_active(token) { panic!("Trading halted: Dividend record date"); }
     }
 
-    fn check_compliance(env: &Env, config: &MarketConfig, user: &Address, token: &Address) {
+    fn check_compliance(env: &Env, config: &MarketConfig, user: &Address, _token: &Address) {
         let registry = ComplianceRegistryClient::new(env, &config.compliance_registry);
         // The registry owns the KYC policy: when KYC is not required every
         // participant passes, otherwise the participant must be verified.
@@ -1925,7 +1932,7 @@ impl SecondaryMarket {
     /// strictly ascending `min_30d_volume`.
     pub fn set_fee_tiers(env: Env, auth: Address, tiers: Vec<FeeTier>) {
         crate::shared_admin::require_admin(&env, &auth);
-        if tiers.len() == 0 {
+        if tiers.is_empty() {
             panic_with_error!(&env, MarketError::InvalidParameters);
         }
 
