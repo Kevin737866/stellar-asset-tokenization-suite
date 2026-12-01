@@ -1,5 +1,5 @@
 import { 
-  Server, 
+  SorobanRpc, 
   TransactionBuilder, 
   Networks, 
   Account, 
@@ -8,15 +8,15 @@ import {
   xdr,
   ScInt
 } from 'stellar-sdk';
-import type { 
-  DividendDistribution, 
-  DividendConfig, 
-  DividendOptions, 
-  Currency, 
-  ClaimInfo, 
-  TransactionOptions, 
-  RWASDKConfig,
+import {
+  Currency,
   ErrorCode,
+  type DividendDistribution, 
+  type DividendConfig, 
+  type DividendOptions, 
+  type ClaimInfo, 
+  type TransactionOptions, 
+  type RWASDKConfig,
 } from './types';
 import {
   RWASDKError,
@@ -30,11 +30,11 @@ import {
 } from './errors';
 import { DEFAULT_FEE_RATE, DEFAULT_TIMEOUT_SECONDS, DEFAULT_PAGINATION_LIMIT } from './constants';
 import { createLogger, Logger } from './logger';
-import { validateAddress, validateAmount, validateNonEmptyString, validatePositiveInteger, validateServerUrl, validateRange, validateFutureDate } from './validation';
+import { validateAddress, validateAmount, validateNonEmptyString, validatePositiveInteger, validateServerUrl, validateRange } from './validation';
 
 export class DividendClient {
-  private server: Server;
-  private contract: Contract;
+  private server: any;
+  private contract: any;
   private config: RWASDKConfig;
   private logger: Logger;
 
@@ -42,8 +42,8 @@ export class DividendClient {
     validateServerUrl(config.stellar.serverUrl, 'config.stellar.serverUrl');
     validateAddress(config.contracts.dividendDistributor, 'config.contracts.dividendDistributor');
     this.config = config;
-    this.server = new Server(config.stellar.serverUrl);
-    this.contract = new Contract(config.contracts.dividendDistributor);
+    this.server = new SorobanRpc.Server(config.stellar.serverUrl);
+    this.contract = new Contract(String(config.contracts.dividendDistributor));
     this.logger = createLogger('DividendClient');
   }
 
@@ -66,15 +66,15 @@ export class DividendClient {
       
       const call = this.contract.call(
         'create_distribution',
-        new Address(options.tokenAddress),
+        new Address(String(options.tokenAddress)),
         xdr.ScVal.scvSymbol(options.currency),
-        new ScInt(options.amount, xdr.ScValType.ScvI128),
+        new ScInt(options.amount, { type: 'i128' }),
         new ScInt(Math.floor(options.claimDeadline.getTime() / 1000)),
         metadataScMap
       );
 
       const transaction = new TransactionBuilder(account, {
-        fee: txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE,
+        fee: String(txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE),
         networkPassphrase: this.config.stellar.passphrase
       })
         .addOperation(call)
@@ -114,11 +114,11 @@ export class DividendClient {
       const call = this.contract.call(
         'claim_dividend',
         new ScInt(distributionId),
-        new Address(claimer)
+        new Address(String(claimer))
       );
 
       const transaction = new TransactionBuilder(account, {
-        fee: txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE,
+        fee: String(txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE),
         networkPassphrase: this.config.stellar.passphrase
       })
         .addOperation(call)
@@ -160,10 +160,10 @@ export class DividendClient {
     try {
       const account = await this.server.getAccount(claimer.toString());
       
-      const call = this.contract.call('claim_all_dividends', new Address(claimer));
+      const call = this.contract.call('claim_all_dividends', new Address(String(claimer)));
 
       const transaction = new TransactionBuilder(account, {
-        fee: txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE,
+        fee: String(txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE),
         networkPassphrase: this.config.stellar.passphrase
       })
         .addOperation(call)
@@ -203,7 +203,7 @@ export class DividendClient {
   async getActiveDistributions(tokenAddress: Address): Promise<DividendDistribution[]> {
     validateAddress(tokenAddress, 'tokenAddress');
     try {
-      const result = await this.contract.call('get_active_distributions', new Address(tokenAddress));
+      const result = await this.contract.call('get_active_distributions', new Address(String(tokenAddress)));
       const distributions = this.convertScValToDistributionArray(result.result);
       return distributions;
     } catch (error) {
@@ -218,7 +218,7 @@ export class DividendClient {
       const result = await this.contract.call(
         'get_claim_info', 
         new ScInt(distributionId), 
-        new Address(claimer)
+        new Address(String(claimer))
       );
       
       if (result.result == null) {
@@ -242,7 +242,7 @@ export class DividendClient {
       const result = await this.contract.call(
         'calculate_available_dividend',
         new ScInt(distributionId),
-        new Address(claimer)
+        new Address(String(claimer))
       );
       
       const val = result.result;
@@ -272,7 +272,7 @@ export class DividendClient {
       const call = this.contract.call('update_config', configScVal);
 
       const transaction = new TransactionBuilder(account, {
-        fee: txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE,
+        fee: String(txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE),
         networkPassphrase: this.config.stellar.passphrase
       })
         .addOperation(call)
@@ -307,7 +307,7 @@ export class DividendClient {
       const call = this.contract.call('deactivate_distribution', new ScInt(distributionId));
 
       const transaction = new TransactionBuilder(account, {
-        fee: txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE,
+        fee: String(txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE),
         networkPassphrase: this.config.stellar.passphrase
       })
         .addOperation(call)
@@ -385,17 +385,19 @@ export class DividendClient {
     }
   }
 
-  private convertMetadataToScMap(metadata: Record<string, string>): xdr.ScMap {
+  private convertMetadataToScMap(metadata: Record<string, string>): any {
     if (!metadata || typeof metadata !== 'object') {
-      return new xdr.ScMap({ map: [] });
+      return xdr.ScVal.scvMap([]);
     }
-    const map = new xdr.ScMap({
-      map: Object.entries(metadata).map(([key, value]) => ({
-        key: xdr.ScVal.scvSymbol(key),
-        val: xdr.ScVal.scvSymbol(value)
-      }))
-    });
-    return map;
+    return xdr.ScVal.scvMap(
+      Object.entries(metadata).map(
+        ([key, value]) =>
+          new xdr.ScMapEntry({
+            key: xdr.ScVal.scvSymbol(key),
+            val: xdr.ScVal.scvSymbol(value),
+          })
+      )
+    );
   }
 
   private convertDividendConfigToScVal(config: DividendConfig): xdr.ScVal {
@@ -435,7 +437,7 @@ export class DividendClient {
       return error;
     }
 
-    const message = error.message || String(error);
+    const message = (error as any)?.message || String(error);
 
     if (message.includes('timeout')) {
       return new TimeoutError(message);

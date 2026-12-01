@@ -70,3 +70,25 @@ export const Networks = {
 export const getLiquidityPoolId = jest.fn().mockReturnValue({
   toString: () => 'mock-pool-id',
 });
+
+export const SorobanRpc = {
+  Server: jest.fn().mockImplementation(() => ({
+    getAccount: jest.fn().mockResolvedValue({ accountId: () => 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF' }),
+    sendTransaction: jest.fn().mockResolvedValue({ status: 'SUCCESS', hash: 'mock-hash' }),
+    simulateTransaction: jest.fn().mockResolvedValue({ result: { retval: 'mock' } }),
+  })),
+};
+
+export const Contract = jest.fn().mockImplementation(() => ({
+  call: jest.fn().mockReturnValue({ toXDR: () => 'mock-op-xdr' }),
+}));
+
+export const Address = jest.fn().mockImplementation((addr: string) => ({
+  toString: () => addr,
+  toScVal: () => ({ value: addr }),
+}));
+
+export const ScInt = jest.fn().mockImplementation((val: any) => ({
+  toU64: () => ({ value: val }),
+  toI128: () => ({ value: val }),
+}));

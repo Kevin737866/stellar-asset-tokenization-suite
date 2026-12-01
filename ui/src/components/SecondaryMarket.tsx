@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { StellarRWASDK } from '../../sdk/src';
-import { AssetInfo, OrderBook, Trade, Order, OrderType } from '../../sdk/src/types';
+import { StellarRWASDK } from '@/lib/sdk';
+import { AssetInfo, OrderBook, Trade, Order, OrderType } from '@/lib/types';
 import { useToast, useErrorTranslator } from './Toast';
 
 interface SecondaryMarketProps {

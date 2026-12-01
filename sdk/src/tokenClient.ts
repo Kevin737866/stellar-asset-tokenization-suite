@@ -1,20 +1,22 @@
 import { 
-  Server, 
+  SorobanRpc, 
   TransactionBuilder, 
   Networks, 
   Account, 
   Address,
   Contract,
+  Keypair,
+  scValToNative,
   xdr,
   ScInt
 } from 'stellar-sdk';
-import type { 
-  AssetInfo, 
-  Balance, 
-  TransferOptions, 
-  TransactionOptions, 
-  RWASDKConfig,
+import {
   ErrorCode,
+  type AssetInfo, 
+  type Balance, 
+  type TransferOptions, 
+  type TransactionOptions, 
+  type RWASDKConfig,
 } from './types';
 // RWASDKError is imported as the class (not the interface) from errors.ts.
 // The interface RWASDKError in types.ts is not imported here to avoid
@@ -34,8 +36,8 @@ import { createLogger, Logger } from './logger';
 import { validateAddress, validateAmount, validateNonEmptyString, validatePositiveInteger, validateServerUrl, validateRange } from './validation';
 
 export class TokenClient {
-  private server: Server;
-  private contract: Contract;
+  private server: any;
+  private contract: any;
   private config: RWASDKConfig;
   private tokenAddress: Address;
   private logger: Logger;
@@ -43,9 +45,9 @@ export class TokenClient {
   constructor(config: RWASDKConfig, tokenAddress: Address) {
     validateAddress(tokenAddress, 'tokenAddress');
     this.config = config;
-    this.server = new Server(config.stellar.serverUrl);
+    this.server = new SorobanRpc.Server(config.stellar.serverUrl);
     this.tokenAddress = tokenAddress;
-    this.contract = new Contract(tokenAddress);
+    this.contract = new Contract(String(tokenAddress));
     this.logger = createLogger('TokenClient');
   }
 
@@ -62,7 +64,7 @@ export class TokenClient {
   async getBalance(address: Address): Promise<Balance> {
     validateAddress(address, 'address');
     try {
-      const result = await this.contract.call('get_balance', new Address(address));
+      const result = await this.contract.call('get_balance', new Address(String(address)));
       const balance = this.convertScValToBalance(result.result);
       return balance;
     } catch (error) {
@@ -95,13 +97,13 @@ export class TokenClient {
       
       const call = this.contract.call(
         'transfer',
-        new Address(from),
-        new Address(to),
-        new ScInt(amount, xdr.ScValType.ScvI128)
+        new Address(String(from)),
+        new Address(String(to)),
+        new ScInt(amount, { type: 'i128' })
       );
 
       const transaction = new TransactionBuilder(account, {
-        fee: options.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE,
+        fee: String(),
         networkPassphrase: this.config.stellar.passphrase
       })
         .addOperation(call)
@@ -137,12 +139,12 @@ export class TokenClient {
       
       const call = this.contract.call(
         'mint',
-        new Address(to),
-        new ScInt(amount, xdr.ScValType.ScvI128)
+        new Address(String(to)),
+        new ScInt(amount, { type: 'i128' })
       );
 
       const transaction = new TransactionBuilder(account, {
-        fee: options.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE,
+        fee: String(),
         networkPassphrase: this.config.stellar.passphrase
       })
         .addOperation(call)
@@ -176,12 +178,12 @@ export class TokenClient {
       
       const call = this.contract.call(
         'burn',
-        new Address(owner),
-        new ScInt(amount, xdr.ScValType.ScvI128)
+        new Address(String(owner)),
+        new ScInt(amount, { type: 'i128' })
       );
 
       const transaction = new TransactionBuilder(account, {
-        fee: options.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE,
+        fee: String(),
         networkPassphrase: this.config.stellar.passphrase
       })
         .addOperation(call)
@@ -217,13 +219,13 @@ export class TokenClient {
       
       const call = this.contract.call(
         'lock_tokens',
-        new Address(owner),
-        new ScInt(amount, xdr.ScValType.ScvI128),
+        new Address(String(owner)),
+        new ScInt(amount, { type: 'i128' }),
         new ScInt(lockPeriod)
       );
 
       const transaction = new TransactionBuilder(account, {
-        fee: options.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE,
+        fee: String(),
         networkPassphrase: this.config.stellar.passphrase
       })
         .addOperation(call)
@@ -257,12 +259,12 @@ export class TokenClient {
       
       const call = this.contract.call(
         'unlock_tokens',
-        new Address(owner),
-        new ScInt(amount, xdr.ScValType.ScvI128)
+        new Address(String(owner)),
+        new ScInt(amount, { type: 'i128' })
       );
 
       const transaction = new TransactionBuilder(account, {
-        fee: options.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE,
+        fee: String(),
         networkPassphrase: this.config.stellar.passphrase
       })
         .addOperation(call)
@@ -292,7 +294,7 @@ export class TokenClient {
       const call = this.contract.call('pause');
 
       const transaction = new TransactionBuilder(account, {
-        fee: options.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE,
+        fee: String(),
         networkPassphrase: this.config.stellar.passphrase
       })
         .addOperation(call)
@@ -322,7 +324,7 @@ export class TokenClient {
       const call = this.contract.call('unpause');
 
       const transaction = new TransactionBuilder(account, {
-        fee: options.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE,
+        fee: String(),
         networkPassphrase: this.config.stellar.passphrase
       })
         .addOperation(call)
@@ -352,7 +354,7 @@ export class TokenClient {
       const call = this.contract.call('freeze');
 
       const transaction = new TransactionBuilder(account, {
-        fee: options.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE,
+        fee: String(),
         networkPassphrase: this.config.stellar.passphrase
       })
         .addOperation(call)
@@ -382,7 +384,7 @@ export class TokenClient {
       const call = this.contract.call('unfreeze');
 
       const transaction = new TransactionBuilder(account, {
-        fee: options.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE,
+        fee: String(),
         networkPassphrase: this.config.stellar.passphrase
       })
         .addOperation(call)
@@ -450,8 +452,8 @@ export class TokenClient {
         .call();
 
       const transfers = payments.records.map((record: any) => ({
-        from: new Address(record.from || record.source_account),
-        to: new Address(record.to || record.funder || record.account),
+        from: new Address(String(record.from || record.source_account)),
+        to: new Address(String(record.to || record.funder || record.account)),
         amount: record.amount || '0',
         timestamp: new Date(record.created_at),
         txHash: record.transaction_hash
@@ -509,9 +511,9 @@ export class TokenClient {
     try {
       const result = await this.contract.call(
         'check_transfer_compliance', 
-        new Address(from), 
-        new Address(to), 
-        new ScInt(amount, xdr.ScValType.ScvI128)
+        new Address(String(from)), 
+        new Address(String(to)), 
+        new ScInt(amount, { type: 'i128' })
       );
       const isAllowed = scValToNative(result.result);
       return {
@@ -534,7 +536,7 @@ export class TokenClient {
       metadata: native.metadata || {},
       complianceRegistry: native.compliance_registry?.toString() || '',
       dividendDistributor: native.dividend_distributor?.toString() || '',
-    } as AssetInfo;
+    } as unknown as AssetInfo;
   }
 
   private convertScValToBalance(scVal: xdr.ScVal): Balance {
@@ -544,7 +546,7 @@ export class TokenClient {
       lockedAmount: native.locked_amount?.toString() || '0',
       votingPower: native.voting_power?.toString() || '0',
       lastDividendClaim: Number(native.last_dividend_claim) || 0,
-    } as Balance;
+    } as unknown as Balance;
   }
 
   private async signTransaction(transaction: any, signer: Address): Promise<any> {
