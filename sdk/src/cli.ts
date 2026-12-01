@@ -7,6 +7,8 @@ import {
   Horizon
 } from 'stellar-sdk';
 import * as readline from 'readline';
+import * as fs from 'fs';
+import * as path from 'path';
 import { STELLAR_NETWORKS } from './constants';
 import { CustodyClient } from './custody';
 import { runTypeGenerator } from './typeGenerator';
@@ -103,6 +105,8 @@ Commands:
 
 Global Options:
   --interactive, -i   Launch guided interactive prompt mode
+  --profile <path>    JSON network-profile file (see config/testnet.json for the schema).
+                      Sets --network and --horizon-url when not supplied explicitly.
   --help,       -h    Show this help message
 
 Run "node dist/cli.js <command> --help" for command-specific options.
@@ -241,6 +245,7 @@ Options:
   --secret <secret>      Secret key of the depositor [required]
   --network <network>    Stellar network: testnet, mainnet, futurenet, standalone (default: testnet)
   --horizon-url <url>    Horizon server URL (optional, overrides default for network)
+  --profile <path>       JSON network-profile file (sets --network / --horizon-url when not given)
   --slippage <slippage>  Slippage tolerance as a decimal (default: 0.01 for 1%)
   --help, -h             Show this help message
 `);
@@ -266,6 +271,7 @@ Options:
   --evidence-hash <hash>        64-character hex evidence hash (32 bytes) [required]
   --network <network>           Stellar network: testnet, mainnet, futurenet, standalone (default: testnet)
   --horizon-url <url>           Horizon server URL (optional, overrides default for network)
+  --profile <path>              JSON network-profile file (sets --network / --horizon-url when not given)
   --force                       Skip collateralization check and liquidate unconditionally
   --help, -h                    Show this help message
 `);
@@ -327,7 +333,9 @@ export async function prompt(
       rl.question(displayQuestion, (answer) => {
         const value = answer.trim() === '' ? (defaultValue ?? '') : answer.trim();
 
-        if (value === '') {
+        // When defaultValue is explicitly '' the field is optional — allow empty.
+        const isOptional = defaultValue === '';
+        if (value === '' && !isOptional) {
           console.log('  ⚠  This field is required.');
           ask();
           return;
@@ -411,6 +419,21 @@ export const validators = {
     return /^[0-9a-fA-F]{64}$/.test(value)
       ? null
       : 'Must be a 64-character hexadecimal string (32 bytes)';
+  },
+
+  /**
+   * Validate a network-profile file path: the file must exist and be readable.
+   * An empty string is accepted (means "no profile").
+   */
+  profilePath: (value: string): string | null => {
+    if (value === '') return null;
+    const resolved = path.isAbsolute(value)
+      ? value
+      : path.resolve(process.cwd(), value);
+    if (!fs.existsSync(resolved)) {
+      return `Profile file not found: "${resolved}"`;
+    }
+    return null;
   },
 };
 
@@ -543,6 +566,29 @@ export async function promptLiquidate(
 // Command selection prompt
 // ─────────────────────────────────────────────────────────────────────────────
 
+/**
+ * Optionally prompt for a network-profile file path in interactive mode.
+ *
+ * The user may press Enter to skip; in that case an empty string is returned
+ * and no profile is loaded.  When a path is provided it is validated with
+ * {@link validators.profilePath} before being accepted.
+ */
+export async function promptNetworkProfile(
+  rl: readline.Interface
+): Promise<string> {
+  return prompt(rl, 'Network-profile file (press Enter to skip)', {
+    description:
+      'Optional path to a JSON network-profile file (e.g. config/testnet.json). ' +
+      'Sets --network and --horizon-url when you do not want to type them manually.',
+    defaultValue: '',
+    validate: (value) => {
+      // Empty means "skip" — always valid.
+      if (value === '') return null;
+      return validators.profilePath(value);
+    },
+  });
+}
+
 export async function promptCommandSelection(
   rl: readline.Interface
 ): Promise<string> {
@@ -642,6 +688,13 @@ async function runCreatePool(args: string[], deps: CliDeps = {}): Promise<void> 
   }
 
   const options = parseArgs(args);
+
+  // Apply network profile before validation so explicit flags still win.
+  if (options['profile']) {
+    const profile = loadNetworkProfile(options['profile']);
+    applyNetworkProfile(options, profile);
+  }
+
   const required = ['asset-a', 'asset-b', 'amount-a', 'amount-b', 'secret'];
   for (const req of required) {
     if (!options[req]) {
@@ -828,6 +881,13 @@ async function runLiquidate(args: string[]): Promise<void> {
   }
 
   const options = parseArgs(args);
+
+  // Apply network profile before validation so explicit flags still win.
+  if (options['profile']) {
+    const profile = loadNetworkProfile(options['profile']);
+    applyNetworkProfile(options, profile);
+  }
+
   const required = ['asset-id', 'custody-validator', 'secret', 'evidence-hash'];
   for (const req of required) {
     if (!options[req]) {
