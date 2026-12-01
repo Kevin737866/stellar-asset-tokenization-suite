@@ -5573,4 +5573,4 @@ soroban network add testnet \
 
 - **Discord:** [Stellar RWA Community](https://discord.gg/stellar-rwa)
 - **GitHub Discussions:** [Q&A](https://github.com/Kevin737866/stellar-asset-tokenization-suite/discussions)
-- **Issues:** [Bug reports & feature requests](https://github.com/Kevin737866/stellar-asset-tokenization-suite/issues)
+- **Issues:** [Bug reports & feature requests](https://github.com/Kevin737866/stellar-asset-tokenization-suite/issues).
