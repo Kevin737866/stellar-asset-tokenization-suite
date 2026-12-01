@@ -879,3 +879,90 @@ export function stringifyJSON(value: any, space?: string | number): string {
 export function parseJSON<T = any>(text: string): T {
   return JSON.parse(text, bigIntReviver) as T;
 }
+
+// ─── Event Streaming Types ────────────────────────────────────────────────────
+
+export type StreamEventType =
+  | 'Transfer'
+  | 'Trade'
+  | 'DividendClaim'
+  | 'KYCUpdate'
+  | 'CustodyAttestation';
+
+export interface StreamEvent<T = Record<string, any>> {
+  id?: string;
+  type: StreamEventType;
+  timestamp?: number;
+  ledger?: number;
+  contractId?: string;
+  tokenAddress?: string;
+  userAddress?: string;
+  txHash?: string;
+  data: T;
+  [key: string]: any;
+}
+
+export interface EventFilter {
+  contractId?: string;
+  address?: string;
+  tokenAddress?: string;
+  userAddress?: string;
+  predicate?: (event: StreamEvent) => boolean;
+  [key: string]: any;
+}
+
+export interface EventStreamConfig {
+  url: string;
+  autoReconnect?: boolean;
+  reconnectIntervalMs?: number;
+  maxReconnectIntervalMs?: number;
+  maxReconnectAttempts?: number;
+  reconnectBackoffMultiplier?: number;
+  heartbeatIntervalMs?: number;
+  heartbeatTimeoutMs?: number;
+  WebSocketImpl?: WebSocketConstructor;
+  [key: string]: any;
+}
+
+export type EventStreamStatus =
+  | 'idle'
+  | 'open'
+  | 'disconnected'
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting'
+  | 'closed';
+
+export interface EventStreamState {
+  status: EventStreamStatus;
+  url: string;
+  reconnectAttempts: number;
+  subscriptionCount: number;
+  lastMessageAt?: number;
+  [key: string]: any;
+}
+
+export interface EventStreamLifecycleEvent {
+  type: 'open' | 'close' | 'error' | 'reconnecting' | 'reconnected' | 'stale';
+  timestamp?: number;
+  attempt?: number;
+  delayMs?: number;
+  error?: unknown;
+  code?: number;
+  reason?: string;
+  [key: string]: any;
+}
+
+export interface MinimalWebSocket {
+  readyState: number;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+  onopen: ((event?: any) => void) | null;
+  onclose: ((event?: any) => void) | null;
+  onerror: ((event?: any) => void) | null;
+  onmessage: ((event: { data: any }) => void) | null;
+  addEventListener?: (type: string, listener: (...args: any[]) => void) => void;
+  removeEventListener?: (type: string, listener: (...args: any[]) => void) => void;
+}
+
+export type WebSocketConstructor = new (url: string, protocols?: string | string[]) => MinimalWebSocket;

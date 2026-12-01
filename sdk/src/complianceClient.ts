@@ -51,8 +51,8 @@ import { createLogger, Logger } from './logger';
 import { validateAddress, validateAmount, validateNonEmptyString, validatePositiveInteger, validateServerUrl, validateBoolean, validateRange, validateEnum } from './validation';
 
 export class ComplianceClient {
-  private server: Server;
-  private contract: Contract;
+  private server: any;
+  private contract: any;
   private config: RWASDKConfig;
   private logger: Logger;
 
@@ -60,8 +60,8 @@ export class ComplianceClient {
     validateServerUrl(config.stellar.serverUrl, 'config.stellar.serverUrl');
     validateAddress(config.contracts.complianceRegistry, 'config.contracts.complianceRegistry');
     this.config = config;
-    this.server = new Server(config.stellar.serverUrl);
-    this.contract = new Contract(config.contracts.complianceRegistry);
+    this.server = new SorobanRpc.Server(config.stellar.serverUrl);
+    this.contract = new Contract(String(config.contracts.complianceRegistry));
     this.logger = createLogger('ComplianceClient');
   }
 
@@ -92,13 +92,13 @@ export class ComplianceClient {
       
       const call = this.contract.call(
         'initialize',
-        new Address(admin),
+        new Address(String(admin)),
         kycRequired,
         transferRestrictions
       );
 
       const transaction = new TransactionBuilder(account, {
-        fee: txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE,
+        fee: String(txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE),
         networkPassphrase: this.config.stellar.passphrase
       })
         .addOperation(call)
@@ -135,12 +135,12 @@ export class ComplianceClient {
       
       const call = this.contract.call(
         'update_kyc_status',
-        new Address(user),
+        new Address(String(user)),
         kycStatusScVal
       );
 
       const transaction = new TransactionBuilder(account, {
-        fee: txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE,
+        fee: String(txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE),
         networkPassphrase: this.config.stellar.passphrase
       })
         .addOperation(call)
@@ -164,7 +164,7 @@ export class ComplianceClient {
   async getKYCStatus(user: Address): Promise<KYCStatus> {
     validateAddress(user, 'user');
     try {
-      const result = await this.contract.call('get_kyc_status', new Address(user));
+      const result = await this.contract.call('get_kyc_status', new Address(String(user)));
       const kycStatus = this.convertScValToKYCStatus(result.result);
       return kycStatus;
     } catch (error) {
@@ -187,12 +187,12 @@ export class ComplianceClient {
       
       const call = this.contract.call(
         'add_to_blacklist',
-        new Address(address),
+        new Address(String(address)),
         xdr.ScVal.scvSymbol(reason)
       );
 
       const transaction = new TransactionBuilder(account, {
-        fee: txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE,
+        fee: String(txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE),
         networkPassphrase: this.config.stellar.passphrase
       })
         .addOperation(call)
@@ -224,10 +224,10 @@ export class ComplianceClient {
     try {
       const account = await this.server.getAccount(admin.toString());
       
-      const call = this.contract.call('remove_from_blacklist', new Address(address));
+      const call = this.contract.call('remove_from_blacklist', new Address(String(address)));
 
       const transaction = new TransactionBuilder(account, {
-        fee: txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE,
+        fee: String(txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE),
         networkPassphrase: this.config.stellar.passphrase
       })
         .addOperation(call)
@@ -259,10 +259,10 @@ export class ComplianceClient {
     try {
       const account = await this.server.getAccount(admin.toString());
       
-      const call = this.contract.call('add_to_whitelist', new Address(address));
+      const call = this.contract.call('add_to_whitelist', new Address(String(address)));
 
       const transaction = new TransactionBuilder(account, {
-        fee: txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE,
+        fee: String(txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE),
         networkPassphrase: this.config.stellar.passphrase
       })
         .addOperation(call)
@@ -294,10 +294,10 @@ export class ComplianceClient {
     try {
       const account = await this.server.getAccount(admin.toString());
       
-      const call = this.contract.call('remove_from_whitelist', new Address(address));
+      const call = this.contract.call('remove_from_whitelist', new Address(String(address)));
 
       const transaction = new TransactionBuilder(account, {
-        fee: txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE,
+        fee: String(txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE),
         networkPassphrase: this.config.stellar.passphrase
       })
         .addOperation(call)
@@ -330,9 +330,9 @@ export class ComplianceClient {
     try {
       const result = await this.contract.call(
         'check_compliance',
-        new Address(from),
-        new Address(to),
-        new ScInt(amount, xdr.ScValType.ScvI128)
+        new Address(String(from)),
+        new Address(String(to)),
+        new ScInt(amount, { type: 'i128' })
       );
       
       const compliant = typeof result.result === 'boolean' ? result.result : false;
@@ -351,8 +351,8 @@ export class ComplianceClient {
     try {
       const result = await this.contract.call(
         'check_transfer_limits',
-        new Address(user),
-        new ScInt(amount, xdr.ScValType.ScvI128)
+        new Address(String(user)),
+        new ScInt(amount, { type: 'i128' })
       );
       
       return typeof result.result === 'boolean' ? result.result : false;
@@ -380,12 +380,12 @@ export class ComplianceClient {
       
       const call = this.contract.call(
         'set_transfer_limits',
-        new Address(user),
+        new Address(String(user)),
         limitsScVal
       );
 
       const transaction = new TransactionBuilder(account, {
-        fee: txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE,
+        fee: String(txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE),
         networkPassphrase: this.config.stellar.passphrase
       })
         .addOperation(call)
@@ -433,7 +433,7 @@ export class ComplianceClient {
       const call = this.contract.call('update_compliance_rule', ruleScVal);
 
       const transaction = new TransactionBuilder(account, {
-        fee: txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE,
+        fee: String(txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE),
         networkPassphrase: this.config.stellar.passphrase
       })
         .addOperation(call)
@@ -511,7 +511,7 @@ export class ComplianceClient {
       const account = await this.server.getAccount(admin.toString());
       
       let transaction = new TransactionBuilder(account, {
-        fee: txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE,
+        fee: String(txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE),
         networkPassphrase: this.config.stellar.passphrase
       });
 
@@ -519,15 +519,14 @@ export class ComplianceClient {
         const kycStatusScVal = this.convertKYCStatusToScVal(update.kycStatus);
         const call = this.contract.call(
           'update_kyc_status',
-          new Address(update.user),
+          new Address(String(update.user)),
           kycStatusScVal
         );
         transaction = transaction.addOperation(call);
       }
 
-      transaction = transaction.setTimeout(txOptions.timeout || DEFAULT_TIMEOUT_SECONDS).build();
-
-      const signedTx = await this.signTransaction(transaction, admin);
+      const builtBatchTx = transaction.setTimeout(txOptions.timeout || DEFAULT_TIMEOUT_SECONDS).build();
+      const signedTx = await this.signTransaction(builtBatchTx, admin);
       const result = await this.server.sendTransaction(signedTx);
 
       if (result.status === 'ERROR') {
@@ -928,7 +927,7 @@ export class ComplianceClient {
       return error;
     }
 
-    const message = error.message || String(error);
+    const message = (error as any)?.message || String(error);
 
     if (message.includes('timeout')) {
       return new TimeoutError(message);

@@ -200,6 +200,9 @@ export default function AssetDeployer({ onDeploy, isLoading = false }: AssetDepl
     }
   };
 
+  const statusMessage = '';
+  const errorId = (field: string) => `asset-deployer-error-${field}`;
+
   return (
     <div
       className="max-w-4xl mx-auto space-y-6"
