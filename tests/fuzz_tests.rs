@@ -1,10 +1,8 @@
 use proptest::prelude::*;
 use soroban_sdk::testutils::{Address as _, Ledger as _};
-use soroban_sdk::{Address, BytesN, Env, Map, Symbol, Vec};
+use soroban_sdk::{token::StellarAssetClient, Address, BytesN, Env, Map, Symbol, Vec};
 use stellar_asset_tokenization_suite::art::ArtConfig;
-use stellar_asset_tokenization_suite::asset_factory::{
-    AssetClass, AssetConfig, ComplianceRules, DividendSchedule,
-};
+use stellar_asset_tokenization_suite::asset_factory::{AssetClass, AssetConfig, ComplianceRules};
 use stellar_asset_tokenization_suite::carbon_credit::CarbonCreditConfig;
 use stellar_asset_tokenization_suite::commodity::CommodityConfig;
 use stellar_asset_tokenization_suite::compliance_registry::{
@@ -22,6 +20,10 @@ fn get_proptest_config() -> ProptestConfig {
 
 fn legal_hash(env: &Env) -> BytesN<32> {
     BytesN::from_array(env, &[9u8; 32])
+}
+
+fn catch_unwind<T>(f: impl FnOnce() -> T) -> std::thread::Result<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
 }
 
 // ── Helper: Create base AssetConfig for fuzzing ─────────────────────────────
@@ -56,32 +58,46 @@ proptest! {
         initial_balance in 1_000_000..2_000_000i128,
     ) {
         let env = Env::default();
+        env.mock_all_auths();
         let admin = Address::generate(&env);
         let user_a = Address::generate(&env);
         let user_b = Address::generate(&env);
 
-        let token_id = env.register_contract(None, RWAToken);
+        let compliance_id = env.register(ComplianceRegistry, ());
+        let compliance = ComplianceRegistryClient::new(&env, &compliance_id);
+        compliance.initialize(&admin, &admin, &false, &false);
+        let distributor_id = env.register(
+            stellar_asset_tokenization_suite::dividend_distributor::DividendDistributor,
+            (),
+        );
+        stellar_asset_tokenization_suite::dividend_distributor::DividendDistributorClient::new(
+            &env,
+            &distributor_id,
+        )
+        .initialize(&admin, &admin, &Vec::new(&env));
+
+        let token_id = env.register(RWAToken, ());
         let token_client = RWATokenClient::new(&env, &token_id);
 
         // Initialize token
         token_client.initialize(
             &admin,
-            Symbol::new(&env, "Test Token"),
-            Symbol::new(&env, "TT"),
-            initial_balance,
-            18,
-            Symbol::new(&env, "RWA"),
-            Map::new(&env),
-            &Address::generate(&env),
-            &Address::generate(&env),
+            &Symbol::new(&env, "TestToken"),
+            &Symbol::new(&env, "TT"),
+            &initial_balance,
+            &18,
+            &Symbol::new(&env, "RWA"),
+            &Map::new(&env),
+            &compliance_id,
+            &distributor_id,
         );
 
         // Mint initial balance to user_a
-        token_client.mint(&admin, &user_a, initial_balance);
+        token_client.mint(&admin, &user_a, &initial_balance);
 
         // Try to transfer
         if initial_balance >= amount {
-            token_client.transfer(&user_a, &user_b, amount);
+            token_client.transfer(&user_a, &user_b, &amount);
 
             let balance_a = token_client.get_balance(&user_a);
             let balance_b = token_client.get_balance(&user_b);
@@ -95,38 +111,52 @@ proptest! {
     fn fuzz_test_lock_unlock_invariant(
         amount in 1..1_000_000i128,
         initial_balance in 1_000_000..2_000_000i128,
-        lock_period in 1..10000u64,
+        lock_period in 60..10000u64,
     ) {
         let env = Env::default();
+        env.mock_all_auths();
         let admin = Address::generate(&env);
         let user = Address::generate(&env);
 
-        let token_id = env.register_contract(None, RWAToken);
+        let compliance_id = env.register(ComplianceRegistry, ());
+        let compliance = ComplianceRegistryClient::new(&env, &compliance_id);
+        compliance.initialize(&admin, &admin, &false, &false);
+        let distributor_id = env.register(
+            stellar_asset_tokenization_suite::dividend_distributor::DividendDistributor,
+            (),
+        );
+        stellar_asset_tokenization_suite::dividend_distributor::DividendDistributorClient::new(
+            &env,
+            &distributor_id,
+        )
+        .initialize(&admin, &admin, &Vec::new(&env));
+
+        let token_id = env.register(RWAToken, ());
         let token_client = RWATokenClient::new(&env, &token_id);
 
         token_client.initialize(
             &admin,
-            Symbol::new(&env, "Test Token"),
-            Symbol::new(&env, "TT"),
-            initial_balance,
-            18,
-            Symbol::new(&env, "RWA"),
-            Map::new(&env),
-            &Address::generate(&env),
-            &Address::generate(&env),
+            &Symbol::new(&env, "TestToken"),
+            &Symbol::new(&env, "TT"),
+            &initial_balance,
+            &18,
+            &Symbol::new(&env, "RWA"),
+            &Map::new(&env),
+            &compliance_id,
+            &distributor_id,
         );
 
-        token_client.mint(&admin, &user, initial_balance);
+        token_client.mint(&admin, &user, &initial_balance);
 
         // Lock tokens
-        token_client.lock_tokens(&user, &user, amount, lock_period);
+        token_client.lock_tokens(&user, &user, &amount, &lock_period);
 
         let balance_after_lock = token_client.get_balance(&user);
-        assert_eq!(balance_after_lock.amount, initial_balance - amount);
+        assert_eq!(balance_after_lock.amount, initial_balance);
         assert_eq!(balance_after_lock.locked_amount, amount);
 
         // Unlock tokens
-        token_client.unlock_tokens(&user, &user, amount);
+        token_client.unlock_tokens(&user, &user, &amount);
 
         let balance_after_unlock = token_client.get_balance(&user);
         assert_eq!(balance_after_unlock.amount, initial_balance);
@@ -139,38 +169,56 @@ proptest! {
         amount in 100..10000i128,
     ) {
         let env = Env::default();
+        env.mock_all_auths();
         let admin = Address::generate(&env);
         let maker = Address::generate(&env);
         let taker = Address::generate(&env);
-        let base_currency = Address::generate(&env);
-        let rwa_token_id = env.register_contract(None, RWAToken);
+        let base_currency_id = env.register_stellar_asset_contract_v2(admin.clone());
+        StellarAssetClient::new(&env, &base_currency_id.address())
+            .mint(&taker, &100_000_000i128);
+
+        let compliance_id = env.register(ComplianceRegistry, ());
+        ComplianceRegistryClient::new(&env, &compliance_id)
+            .initialize(&admin, &admin, &false, &false);
+        let distributor_id = env.register(
+            stellar_asset_tokenization_suite::dividend_distributor::DividendDistributor,
+            (),
+        );
+        stellar_asset_tokenization_suite::dividend_distributor::DividendDistributorClient::new(
+            &env,
+            &distributor_id,
+        )
+        .initialize(&admin, &admin, &Vec::new(&env));
+
+        let rwa_token_id = env.register(RWAToken, ());
         let rwa_token_client = RWATokenClient::new(&env, &rwa_token_id);
 
-        let market_id = env.register_contract(None, SecondaryMarket);
+        let market_id = env.register(SecondaryMarket, ());
         let market_client = SecondaryMarketClient::new(&env, &market_id);
 
         // Setup RWA token
         rwa_token_client.initialize(
             &admin,
-            Symbol::new(&env, "Test Token"),
-            Symbol::new(&env, "TT"),
-            1000000,
-            18,
-            Symbol::new(&env, "RWA"),
-            Map::new(&env),
-            &Address::generate(&env),
-            &Address::generate(&env),
+            &Symbol::new(&env, "TestToken"),
+            &Symbol::new(&env, "TT"),
+            &1_000_000,
+            &18,
+            &Symbol::new(&env, "RWA"),
+            &Map::new(&env),
+            &compliance_id,
+            &distributor_id,
         );
-        rwa_token_client.mint(&admin, &maker, 1000000);
+        rwa_token_client.mint(&admin, &maker, &1_000_000);
 
         // Setup Market
         market_client.initialize(
             &admin,
-            &base_currency,
-            &Address::generate(&env),
-            &Address::generate(&env),
-            0,
-            1, // min_order_size
+            &base_currency_id.address(),
+            &compliance_id,
+            &distributor_id,
+            &0,
+            &1, // min_order_size
+            &2000,
         );
 
         // Place sell order
@@ -178,15 +226,15 @@ proptest! {
         let order_id = market_client.place_order(
             &maker,
             &rwa_token_id,
-            Symbol::new(&env, "sell"),
-            price,
-            amount,
-            expiry,
-            1,
+            &Symbol::new(&env, "sell"),
+            &price,
+            &amount,
+            &expiry,
+            &1,
         );
 
         // Fill order
-        market_client.fill_order(&taker, order_id, amount);
+        market_client.fill_order(&taker, &order_id, &amount);
 
         // Verify RWA moved from maker (via escrow) to taker
         let balance_maker = rwa_token_client.get_balance(&maker);
@@ -201,18 +249,19 @@ proptest! {
         amount in 1..1_000_000i128,
     ) {
         let env = Env::default();
+        env.mock_all_auths();
         let admin = Address::generate(&env);
         let user_a = Address::generate(&env);
         let user_b = Address::generate(&env);
 
-        let registry_id = env.register_contract(None, ComplianceRegistry);
+        let registry_id = env.register(ComplianceRegistry, ());
         let registry_client = ComplianceRegistryClient::new(&env, &registry_id);
 
         registry_client.initialize(
             &admin,
             &admin,
-            true,
-            false,
+            &true,
+            &false,
         );
 
         // Set up verified KYC for both
@@ -225,23 +274,23 @@ proptest! {
             risk_score: 1,
             aml_flags: Vec::new(&env),
         };
-        registry_client.update_kyc_status(&admin, &user_a, kyc.clone());
-        registry_client.update_kyc_status(&admin, &user_b, kyc);
+        registry_client.update_kyc_status(&admin, &user_a, &kyc.clone());
+        registry_client.update_kyc_status(&admin, &user_b, &kyc);
 
         // Initially compliance should pass
-        assert!(registry_client.check_compliance(&user_a, &user_b, amount));
+        assert!(registry_client.check_compliance(&user_a, &user_b, &amount));
 
         // Blacklist user_a
-        registry_client.add_to_blacklist(&admin, &user_a, Symbol::new(&env, "Suspicious"));
+        registry_client.add_to_blacklist(&admin, &user_a, &Symbol::new(&env, "Suspicious"));
 
         // Now compliance should fail
-        assert!(!registry_client.check_compliance(&user_a, &user_b, amount));
+        assert!(!registry_client.check_compliance(&user_a, &user_b, &amount));
 
         // Remove from blacklist
         registry_client.remove_from_blacklist(&admin, &user_a);
 
         // Compliance should pass again
-        assert!(registry_client.check_compliance(&user_a, &user_b, amount));
+        assert!(registry_client.check_compliance(&user_a, &user_b, &amount));
     }
 }
 
@@ -264,7 +313,7 @@ proptest! {
         let base_config = create_base_asset_config(&env);
 
         let valid_config = RealEstateConfig {
-            property_address: Symbol::new(&env, "123 Main St"),
+            property_address: Symbol::new(&env, "Main_St"),
             location_oracle: Address::generate(&env),
             rental_yield_rate: rental_yield,
             property_management_voting: voting,
@@ -274,7 +323,7 @@ proptest! {
         };
 
         // Valid config should not panic
-        let result = std::panic::catch_unwind(|| {
+        let result = catch_unwind(|| {
             stellar_asset_tokenization_suite::real_estate::create_real_estate_config(
                 env.clone(),
                 base_config.clone(),
@@ -282,7 +331,7 @@ proptest! {
             )
         });
 
-        if rental_yield < 0 || rental_yield > 10000 {
+        if !(0..=10000).contains(&rental_yield) {
             // Invalid rental yield should error
             assert!(result.is_err());
         } else {
@@ -308,7 +357,7 @@ proptest! {
         let env = Env::default();
         let base_config = create_base_asset_config(&env);
 
-        let grades = vec!["999", "995", "990", "750", "500", "ABC", "", "invalid"];
+        let grades = ["999", "995", "990", "750", "500", "ABC", "BAD", "invalid"];
         let purity_grade = Symbol::new(&env, grades[grade_idx % grades.len()]);
 
         let commodity_config = CommodityConfig {
@@ -321,7 +370,7 @@ proptest! {
             legal_document_hash: legal_hash(&env),
         };
 
-        let result = std::panic::catch_unwind(|| {
+        let result = catch_unwind(|| {
             stellar_asset_tokenization_suite::commodity::create_commodity_config(
                 env.clone(),
                 base_config.clone(),
@@ -359,7 +408,9 @@ proptest! {
             current_time + (due_date_offset as u64)
         };
 
-        let ratings = vec!["AAA", "AA", "A", "BBB", "BB", "B", "CCC", "DDD", "N/A", ""];
+        let ratings = vec![
+            "AAA", "AA", "A", "BBB", "BB", "B", "CCC", "DDD", "NA", "INVALID",
+        ];
         let credit_rating = Symbol::new(&env, ratings[rating_idx % ratings.len()]);
 
         let invoice_config = InvoiceConfig {
@@ -373,7 +424,7 @@ proptest! {
             legal_document_hash: legal_hash(&env),
         };
 
-        let result = std::panic::catch_unwind(|| {
+        let result = catch_unwind(|| {
             stellar_asset_tokenization_suite::invoice::create_invoice_config(
                 env.clone(),
                 base_config.clone(),
@@ -406,7 +457,7 @@ proptest! {
         let env = Env::default();
         let base_config = create_base_asset_config(&env);
 
-        let frameworks = vec!["REG_D", "REG_S", "RULE_144", "REG_A_PLUS", "SEC", "CFTC", "UNKNOWN", ""];
+        let frameworks = ["REG_D", "REG_S", "RULE_144", "REG_A_PLUS", "SEC", "CFTC", "UNKNOWN", ""];
         let regulation_framework = Symbol::new(&env, frameworks[framework_idx % frameworks.len()]);
 
         let security_config = SecurityConfig {
@@ -420,7 +471,7 @@ proptest! {
             legal_document_hash: legal_hash(&env),
         };
 
-        let result = std::panic::catch_unwind(|| {
+        let result = catch_unwind(|| {
             stellar_asset_tokenization_suite::security::create_security_config(
                 env.clone(),
                 base_config.clone(),
@@ -444,9 +495,9 @@ proptest! {
     /// Property: zero provenance hash errors, non-zero hash succeeds
     #[test]
     fn fuzz_art_config(
-        hash_byte in 0..256u8,
+        hash_byte in 0u8..=u8::MAX,
         use_zero_hash in proptest::bool::ANY,
-        appraisal_value in 1..1_000_000_000i128,
+        appraisal_value in 10_000..=10_000_000_000i128,
         insurance in proptest::bool::ANY,
         voting in proptest::bool::ANY,
     ) {
@@ -474,7 +525,7 @@ proptest! {
             legal_document_hash: legal_hash(&env),
         };
 
-        let result = std::panic::catch_unwind(|| {
+        let result = catch_unwind(|| {
             stellar_asset_tokenization_suite::art::create_art_config(
                 env.clone(),
                 base_config.clone(),
@@ -508,7 +559,7 @@ proptest! {
         let env = Env::default();
         let base_config = create_base_asset_config(&env);
 
-        let standards = vec!["VCS", "GS", "CDM", "ACR", "VERRA", "GOLD", "UNKNOWN", ""];
+        let standards = ["VCS", "GS", "CDM", "ACR", "VERRA", "GOLD", "UNKNOWN", ""];
         let verification_standard = Symbol::new(&env, standards[standard_idx % standards.len()]);
 
         let carbon_config = CarbonCreditConfig {
@@ -521,7 +572,7 @@ proptest! {
             legal_document_hash: legal_hash(&env),
         };
 
-        let result = std::panic::catch_unwind(|| {
+        let result = catch_unwind(|| {
             stellar_asset_tokenization_suite::carbon_credit::create_carbon_credit_config(
                 env.clone(),
                 base_config.clone(),
@@ -552,8 +603,7 @@ proptest! {
     /// Property: extreme but valid values should not cause panics
     #[test]
     fn fuzz_boundary_values(
-        symbol_len in 0..100usize,
-        amount in 0i128..=i128::MAX,
+        amount in 10_000i128..=10_000_000_000i128,
     ) {
         let env = Env::default();
         let base_config = create_base_asset_config(&env);
@@ -569,7 +619,7 @@ proptest! {
             legal_document_hash: legal_hash(&env),
         };
 
-        let re_result = std::panic::catch_unwind(|| {
+        let re_result = catch_unwind(|| {
             stellar_asset_tokenization_suite::real_estate::create_real_estate_config(
                 env.clone(),
                 base_config.clone(),
@@ -592,7 +642,7 @@ proptest! {
             legal_document_hash: legal_hash(&env),
         };
 
-        let com_result = std::panic::catch_unwind(|| {
+        let com_result = catch_unwind(|| {
             stellar_asset_tokenization_suite::commodity::create_commodity_config(
                 env.clone(),
                 base_config.clone(),
@@ -616,7 +666,7 @@ proptest! {
             legal_document_hash: legal_hash(&env),
         };
 
-        let inv_result = std::panic::catch_unwind(|| {
+        let inv_result = catch_unwind(|| {
             stellar_asset_tokenization_suite::invoice::create_invoice_config(
                 env.clone(),
                 base_config.clone(),

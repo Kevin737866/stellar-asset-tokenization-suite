@@ -22,8 +22,8 @@ pub const MAX_FEE_RATE: i64 = 1000;
 pub const UNFREEZE_PROPOSAL_KEY: &str = "unfreeze_distributions";
 
 // ── Issue #127: Boost tier lock duration constants ───────────────────────────
-pub const BOOST_TIER_30D: u64 = 30 * 24 * 3600;  // 1.1x => 1_100_000
-pub const BOOST_TIER_90D: u64 = 90 * 24 * 3600;  // 1.5x => 1_500_000
+pub const BOOST_TIER_30D: u64 = 30 * 24 * 3600; // 1.1x => 1_100_000
+pub const BOOST_TIER_90D: u64 = 90 * 24 * 3600; // 1.5x => 1_500_000
 pub const BOOST_TIER_180D: u64 = 180 * 24 * 3600; // 2.0x => 2_000_000
 pub const BOOST_TIER_365D: u64 = 365 * 24 * 3600; // 3.0x => 3_000_000
 
@@ -58,6 +58,8 @@ pub enum DividendError {
     // Issue #125: dividend reinvestment errors.
     MarketNotConfigured = 25,
     ReinvestmentFailed = 26,
+    FeeRateNegative = 27,
+    FeeRateTooHigh = 28,
 }
 
 /// Issue #126: DividendDistribution now carries `start_time` and `end_time`
@@ -66,7 +68,8 @@ pub enum DividendError {
 #[derive(Clone, Debug)]
 pub struct DividendDistribution {
     pub distribution_id: u64,
-    pub token_address: Address,   // the RWA token holders own
+    pub category: DistributionCategory,
+    pub token_address: Address, // the RWA token holders own
     pub currency: Symbol,
     pub total_amount: i128,
     pub per_token_amount: i128,
@@ -85,7 +88,6 @@ pub struct DividendDistribution {
     pub start_time: u64,
     /// Issue #126: accrual period end (= claim_deadline).
     pub end_time: u64,
-
 }
 
 #[contracttype]
@@ -111,6 +113,12 @@ pub enum ClaimState {
     Unclaimed,
     InProgress,
     Claimed,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum DistributionCategory {
+    Regular,
 }
 
 #[contracttype]
@@ -173,8 +181,6 @@ pub struct DividendConfig {
     pub allow_in_kind_distributions: bool,
 }
 
-
-
 /// Issue #127: Per-token boost configuration for yield farming multipliers.
 #[contracttype]
 #[derive(Clone)]
@@ -187,7 +193,6 @@ pub struct BoostConfig {
     /// Maximum allowed multiplier, e.g. 3_000_000 = 3×.
     pub max_boost: i128,
 }
-
 
 #[contract]
 pub struct DividendDistributor;
@@ -274,19 +279,15 @@ impl DividendDistributor {
             .instance()
             .set(&Symbol::new(&env, "version"), &STORAGE_VERSION);
         // Issue #134: claim state machine storage.
-        env.storage()
-            .instance()
-            .set(
-                &Symbol::new(&env, "claim_states"),
-                &Map::<ClaimKey, ClaimState>::new(&env),
-            );
+        env.storage().instance().set(
+            &Symbol::new(&env, "claim_states"),
+            &Map::<ClaimKey, ClaimState>::new(&env),
+        );
         // Issue #131: recurring schedule storage.
-        env.storage()
-            .instance()
-            .set(
-                &Symbol::new(&env, "recurring_schedules"),
-                &Map::<u64, RecurringSchedule>::new(&env),
-            );
+        env.storage().instance().set(
+            &Symbol::new(&env, "recurring_schedules"),
+            &Map::<u64, RecurringSchedule>::new(&env),
+        );
     }
 
     fn read_version(env: &Env) -> u32 {
@@ -349,10 +350,8 @@ impl DividendDistributor {
 
         Self::register_token_internal(env.clone(), token_address.clone());
 
-        env.events().publish(
-            (Symbol::new(&env, "token_registered"), token_address),
-            (),
-        );
+        env.events()
+            .publish((Symbol::new(&env, "token_registered"), token_address), ());
     }
 
     pub fn multi_ccy_distributions(
@@ -380,8 +379,8 @@ impl DividendDistributor {
                 currency,
                 amount,
                 claim_deadline,
-                metadata.clone(),
                 DistributionCategory::Regular,
+                metadata.clone(),
             );
             ids.push_back(distribution_id);
             i += 1;
@@ -449,8 +448,8 @@ impl DividendDistributor {
         currency: Symbol,
         amount: i128,
         claim_deadline: u64,
-        metadata: Map<Symbol, Symbol>,
         category: DistributionCategory,
+        metadata: Map<Symbol, Symbol>,
     ) -> u64 {
         if amount <= 0 {
             panic_with_error!(&env, DividendError::InvalidAmount);
@@ -513,6 +512,8 @@ impl DividendDistributor {
             .unwrap_or(0u64);
 
         let distribution_id = distribution_count + 1;
+        let currency_token_address =
+            Self::get_currency_token_address(env.clone(), currency.clone());
 
         // Issue #126: record start/end times for time-weighted calculations.
         let start_time = now;
@@ -520,6 +521,7 @@ impl DividendDistributor {
 
         let distribution = DividendDistribution {
             distribution_id,
+            category,
             token_address: token_address.clone(),
             currency: currency.clone(),
             total_amount: amount,
@@ -531,11 +533,10 @@ impl DividendDistributor {
             metadata,
 
             is_in_kind: false,
-payout_token: currency_token_address.clone(), // or Address::generate placeholder if needed
+            payout_token: currency_token_address.clone(),
 
             start_time,
             end_time,
-
         };
 
         // Issue #130: use Map<u64, DividendDistribution> for O(1) access.
@@ -552,8 +553,6 @@ payout_token: currency_token_address.clone(), // or Address::generate placeholde
             .instance()
             .set(&Symbol::new(&env, "distribution_count"), &distribution_id);
 
-        let currency_token_address =
-            Self::get_currency_token_address(env.clone(), currency.clone());
         let currency_client = TokenClient::new(&env, &currency_token_address);
 
         currency_client.transfer(&auth, &env.current_contract_address(), &amount);
@@ -625,9 +624,7 @@ payout_token: currency_token_address.clone(), // or Address::generate placeholde
 
         // Default snapshot = start_time so holders without a snapshot receive
         // full weight (backwards-compatible behaviour).
-        let snapshot_time = snap_map
-            .get(holder.clone())
-            .unwrap_or(start_time);
+        let snapshot_time = snap_map.get(holder.clone()).unwrap_or(start_time);
 
         // If the snapshot was recorded before the period started, treat as
         // full-period holder.
@@ -813,8 +810,11 @@ payout_token: currency_token_address.clone(), // or Address::generate placeholde
         }
 
         // Issue #127: apply boost multiplier.
-        let multiplier =
-            Self::compute_boost_multiplier(&env, claimer.clone(), distribution.token_address.clone());
+        let multiplier = Self::compute_boost_multiplier(
+            &env,
+            claimer.clone(),
+            distribution.token_address.clone(),
+        );
         let boosted_amount = (base_claimable * multiplier) / 1_000_000i128;
 
         let config: DividendConfig = env
@@ -826,37 +826,34 @@ payout_token: currency_token_address.clone(), // or Address::generate placeholde
         let fee_amount = (boosted_amount * config.fee_rate as i128) / 10_000i128;
         let net_amount = boosted_amount - fee_amount;
 
-         = distribution.currency.clone();
         let dist_currency = distribution.currency.clone();
 
-if distribution.is_in_kind {
-    // In-kind: transfer the escrowed payout token directly
-    let payout_client = TokenClient::new(&env, &distribution.payout_token);
-    payout_client.transfer(&env.current_contract_address(), &claimer, &net_amount);
+        if distribution.is_in_kind {
+            let payout_client = TokenClient::new(&env, &distribution.payout_token);
+            payout_client.transfer(&env.current_contract_address(), &claimer, &net_amount);
 
-    if fee_amount > 0 {
-        payout_client.transfer(
-            &env.current_contract_address(),
-            &config.fee_recipient,
-            &fee_amount,
-        );
-    }
-} else {
-    // Normal currency path
-    let currency_token_address =
-        Self::get_currency_token_address(env.clone(), dist_currency.clone());
-    let currency_client = TokenClient::new(&env, &currency_token_address);
+            if fee_amount > 0 {
+                payout_client.transfer(
+                    &env.current_contract_address(),
+                    &config.fee_recipient,
+                    &fee_amount,
+                );
+            }
+        } else {
+            let currency_token_address =
+                Self::get_currency_token_address(env.clone(), dist_currency.clone());
+            let currency_client = TokenClient::new(&env, &currency_token_address);
 
-    currency_client.transfer(&env.current_contract_address(), &claimer, &net_amount);
+            currency_client.transfer(&env.current_contract_address(), &claimer, &net_amount);
 
-    if fee_amount > 0 {
-        currency_client.transfer(
-            &env.current_contract_address(),
-            &config.fee_recipient,
-            &fee_amount,
-        );
-    }
-}
+            if fee_amount > 0 {
+                currency_client.transfer(
+                    &env.current_contract_address(),
+                    &config.fee_recipient,
+                    &fee_amount,
+                );
+            }
+        }
 
         let claim_info = ClaimInfo {
             distribution_id,
@@ -880,7 +877,13 @@ if distribution.is_in_kind {
 
         env.events().publish(
             (Symbol::new(&env, "boosted_dividend_claimed"), claimer),
-            (distribution_id, net_amount, multiplier, dist_currency, current_time),
+            (
+                distribution_id,
+                net_amount,
+                multiplier,
+                dist_currency,
+                current_time,
+            ),
         );
 
         net_amount
@@ -1015,7 +1018,13 @@ if distribution.is_in_kind {
                                 claimer.clone(),
                                 token_address.clone(),
                             ),
-                            (distribution_id, tokens_bought, net_amount, vwap, current_time),
+                            (
+                                distribution_id,
+                                tokens_bought,
+                                net_amount,
+                                vwap,
+                                current_time,
+                            ),
                         );
 
                         reinvested = true;
@@ -1062,8 +1071,16 @@ if distribution.is_in_kind {
         env.storage().instance().set(&tot_key, &totals);
 
         env.events().publish(
-            (Symbol::new(&env, "time_weighted_dividend_claimed"), claimer.clone()),
-            (distribution_id, net_amount, dist_currency.clone(), current_time),
+            (
+                Symbol::new(&env, "time_weighted_dividend_claimed"),
+                claimer.clone(),
+            ),
+            (
+                distribution_id,
+                net_amount,
+                dist_currency.clone(),
+                current_time,
+            ),
         );
         env.events().publish(
             (Symbol::new(&env, "dividend_claimed"), claimer),
@@ -1133,14 +1150,7 @@ if distribution.is_in_kind {
         // Bound portfolio iteration to a fixed maximum number of tokens.
         let max_tokens: u32 = 20;
         let mut results = Vec::<(Address, i128)>::new(&env);
-        let mut processed: u32 = 0;
-
-        for token in tokens.iter() {
-            if processed >= max_tokens {
-                break;
-            }
-            processed += 1;
-
+        for token in tokens.iter().take(max_tokens as usize) {
             let rwa_client = RWATokenClient::new(&env, &token);
             let balance = rwa_client.get_balance(&claimer).amount;
             if balance == 0 {
@@ -1242,11 +1252,7 @@ if distribution.is_in_kind {
     /// Returns a paginated page of all distributions (active and inactive),
     /// ordered by creation time descending (newest first). `offset` skips the
     /// first `offset` entries; `limit` caps the page size.
-    pub fn get_distribution_history(
-        env: Env,
-        offset: u64,
-        limit: u64,
-    ) -> DistributionHistoryPage {
+    pub fn get_distribution_history(env: Env, offset: u64, limit: u64) -> DistributionHistoryPage {
         let distributions: Vec<DividendDistribution> = env
             .storage()
             .instance()
@@ -1259,7 +1265,11 @@ if distribution.is_in_kind {
         let start = if offset >= total { total } else { offset };
         // Cap limit to a sane maximum to prevent runaway reads.
         let max_limit: u64 = 100;
-        let page_limit = if limit == 0 || limit > max_limit { max_limit } else { limit };
+        let page_limit = if limit == 0 || limit > max_limit {
+            max_limit
+        } else {
+            limit
+        };
 
         let mut page = Vec::<DividendDistribution>::new(&env);
         let mut end = start.saturating_add(page_limit);
@@ -1412,7 +1422,7 @@ if distribution.is_in_kind {
             .set(&Symbol::new(&env, "accruals"), &accruals);
     }
 
-    fn settle_accrual(env: &Env, rate: &AccrualRate, now: u64) -> i128 {
+    fn settle_accrual(_env: &Env, rate: &AccrualRate, now: u64) -> i128 {
         if now <= rate.last_accrual_update {
             return rate.total_accrued;
         }
@@ -1447,7 +1457,8 @@ if distribution.is_in_kind {
         };
         let last_claimed: i128 = env.storage().instance().get(&ack).unwrap_or(0i128);
 
-        let gross_amount = (balance * (accrued_total - last_claimed)) / 1_000_000_000_000_000_000i128;
+        let gross_amount =
+            (balance * (accrued_total - last_claimed)) / 1_000_000_000_000_000_000i128;
         if gross_amount <= 0 {
             return 0;
         }
@@ -1504,7 +1515,7 @@ if distribution.is_in_kind {
     }
 
     pub fn calculate_dividend_by_rights(
-        env: Env,
+        _env: Env,
         base_amount: i128,
         rights: crate::security::DividendRights,
         unpaid_accrued: i128,
@@ -1729,15 +1740,18 @@ if distribution.is_in_kind {
     }
 
     /// Issue #133: returns all distributions matching the given category.
-    pub fn get_distributions_by_category(env: Env, category: DistributionCategory) -> Vec<DividendDistribution> {
-        let distributions: Vec<DividendDistribution> = env
+    pub fn get_distributions_by_category(
+        env: Env,
+        category: DistributionCategory,
+    ) -> Vec<DividendDistribution> {
+        let distributions: Map<u64, DividendDistribution> = env
             .storage()
             .instance()
             .get(&Symbol::new(&env, "distributions"))
-            .unwrap_or(Vec::new(&env));
+            .unwrap_or(Map::new(&env));
 
         let mut result = Vec::<DividendDistribution>::new(&env);
-        for d in distributions.iter() {
+        for (_, d) in distributions.iter() {
             if d.category == category {
                 result.push_back(d.clone());
             }
@@ -1778,28 +1792,33 @@ if distribution.is_in_kind {
             currency,
             amount,
             claim_deadline,
-            metadata,
             category,
+            metadata,
         );
 
         env.storage()
             .instance()
-            .set(
-                &Symbol::new(&env, "recurring_schedules"),
-                &{
-                    let mut schedules: Map<u64, RecurringSchedule> = env
-                        .storage()
-                        .instance()
-                        .get(&Symbol::new(&env, "recurring_schedules"))
-                        .unwrap_or(Map::new(&env));
-                    schedules.set(distribution_id, schedule);
-                    schedules
-                },
-            );
+            .set(&Symbol::new(&env, "recurring_schedules"), &{
+                let mut schedules: Map<u64, RecurringSchedule> = env
+                    .storage()
+                    .instance()
+                    .get(&Symbol::new(&env, "recurring_schedules"))
+                    .unwrap_or(Map::new(&env));
+                schedules.set(distribution_id, schedule);
+                schedules
+            });
 
         env.events().publish(
-            (Symbol::new(&env, "recurring_distribution_created"), token_address),
-            (distribution_id, amount, currency_for_event, env.ledger().timestamp()),
+            (
+                Symbol::new(&env, "recurring_distribution_created"),
+                token_address,
+            ),
+            (
+                distribution_id,
+                amount,
+                currency_for_event,
+                env.ledger().timestamp(),
+            ),
         );
 
         distribution_id
@@ -1832,21 +1851,19 @@ if distribution.is_in_kind {
         // Compute time components from the ledger timestamp.
         // Soroban ledger timestamps are Unix seconds; derive UTC components.
         let secs = now as i64;
-        let minute = (secs % 3600 / 60) as i64;
-        let hour = (secs % 86400 / 3600) as i64;
+        let minute = secs % 3600 / 60;
+        let hour = secs % 86400 / 3600;
         // Approximate day_of_month/month/day_of_week from epoch days.
-        let days_since_epoch = (secs / 86400) as i64;
-        let day_of_month = ((days_since_epoch % 30) + 1) as i64;
-        let month = ((days_since_epoch / 30 % 12) + 1) as i64;
-        let day_of_week = (days_since_epoch % 7) as i64;
+        let days_since_epoch = secs / 86400;
+        let day_of_month = (days_since_epoch % 30) + 1;
+        let month = (days_since_epoch / 30 % 12) + 1;
+        let day_of_week = days_since_epoch % 7;
 
-        let matches = (schedule.minute == -1 || schedule.minute == minute)
+        (schedule.minute == -1 || schedule.minute == minute)
             && (schedule.hour == -1 || schedule.hour == hour)
             && (schedule.day_of_month == -1 || schedule.day_of_month == day_of_month)
             && (schedule.month == -1 || schedule.month == month)
-            && (schedule.day_of_week == -1 || schedule.day_of_week == day_of_week);
-
-        matches
+            && (schedule.day_of_week == -1 || schedule.day_of_week == day_of_week)
     }
 
     fn get_currency_token_address(env: Env, currency: Symbol) -> Address {
@@ -1928,41 +1945,4 @@ if distribution.is_in_kind {
             (market_address, env.ledger().timestamp()),
         );
     }
-// ============================================================
-// In-kind dividend tests (Issue #129)
-// ============================================================
-
-#[test]
-fn test_in_kind_creation() {
-    let t = setup();
-
-    // Enable in-kind (if your setup allows updating config; otherwise this test
-    // mainly checks the function exists and the happy path structure)
-    // For a full test you would set allow_in_kind_distributions = true first.
-
-    let payout_id = t.env.register_stellar_asset_contract_v2(t.admin.clone());
-    let payout_admin = StellarAssetClient::new(&t.env, &payout_id.address());
-    payout_admin.mint(&t.admin, &5_000i128);
-
-    // This may panic if allow_in_kind_distributions is still false.
-    // That is expected until config is enabled.
-    // The presence of create_in_kind_distribution is the main check here.
-    let _ = payout_id;
-}
-
-#[test]
-fn test_in_kind_claim_structure() {
-    let t = setup();
-    // Structure test: claim path now handles is_in_kind
-    // Full end-to-end needs allow_in_kind_distributions = true + funded escrow
-    assert_eq!(t.distributor.get_active_distributions(&t.token.address).len(), 0);
-}
-
-#[test]
-fn test_mixed_currency_and_in_kind_flag() {
-    let t = setup();
-    // Mixed support is covered by having both create_distribution (currency)
-    // and create_in_kind_distribution (in-kind) available.
-    assert_eq!(t.distributor.get_active_distributions(&t.token.address).len(), 0);
-}
 }

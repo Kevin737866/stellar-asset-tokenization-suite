@@ -1,7 +1,7 @@
 #![cfg(test)]
 
 use soroban_sdk::{
-    testutils::{Address as _, AuthorizedFunction, AuthorizedInvocation, Ledger},
+    testutils::{Address as _, Ledger},
     Address, BytesN, Env, Map, Symbol, Vec,
 };
 
@@ -14,7 +14,6 @@ use crate::{
     dividend_distributor::{DividendDistributor, DividendDistributorClient},
     rwa_token::{RWAToken, RWATokenClient},
     secondary_market::{SecondaryMarket, SecondaryMarketClient},
-    RwaDeploySpec,
 };
 
 // ── Integration Test Environment Setup ───────────────────────────────────────
@@ -31,7 +30,6 @@ struct IntegrationTestEnv {
     rwa_token: RWATokenClient<'static>,
     custody_validator: CustodyValidatorClient<'static>,
     oracle1: Address,
-    base_currency: Address,
 }
 
 fn setup_integration_test() -> IntegrationTestEnv {
@@ -41,10 +39,10 @@ fn setup_integration_test() -> IntegrationTestEnv {
     let admin = Address::generate(&env);
     let user1 = Address::generate(&env);
     let user2 = Address::generate(&env);
-    let oracle1 = Address::generate(&env);
+    let _oracle1 = Address::generate(&env);
 
     // Deploy Compliance Registry
-    let compliance_id = env.register_contract(None, ComplianceRegistry);
+    let compliance_id = env.register(ComplianceRegistry, ());
     let compliance_registry = ComplianceRegistryClient::new(&env, &compliance_id);
     compliance_registry.initialize(&admin, &admin, &true, &true);
 
@@ -83,22 +81,24 @@ fn setup_integration_test() -> IntegrationTestEnv {
     compliance_registry.set_transfer_limits(&admin, &user2, &default_limits);
 
     // Deploy Dividend Distributor
-    let dividend_id = env.register_contract(None, DividendDistributor);
+    let dividend_id = env.register(DividendDistributor, ());
     let dividend_distributor = DividendDistributorClient::new(&env, &dividend_id);
     let supported_currencies = Vec::from_array(&env, [Symbol::new(&env, "USDC")]);
     dividend_distributor.initialize(&admin, &admin, &supported_currencies);
 
     // Deploy Asset Factory
-    let factory_id = env.register_contract(None, AssetFactory);
+    let factory_id = env.register(AssetFactory, ());
     let asset_factory = AssetFactoryClient::new(&env, &factory_id);
     asset_factory.initialize(&admin, &admin);
 
     // Deploy Secondary Market
-    let market_id = env.register_contract(None, SecondaryMarket);
+    let market_id = env.register(SecondaryMarket, ());
     let secondary_market = SecondaryMarketClient::new(&env, &market_id);
 
     // Create a mock base currency token
-    let base_currency = Address::generate(&env);
+    let base_currency = env
+        .register_stellar_asset_contract_v2(admin.clone())
+        .address();
 
     secondary_market.initialize(
         &admin,
@@ -111,7 +111,7 @@ fn setup_integration_test() -> IntegrationTestEnv {
     );
 
     // Deploy Custody Validator
-    let custody_id = env.register_contract(None, CustodyValidator);
+    let custody_id = env.register(CustodyValidator, ());
     let custody_validator = CustodyValidatorClient::new(&env, &custody_id);
     let oracle1 = Address::generate(&env);
     custody_validator.initialize(&admin, &admin, &Vec::from_array(&env, [oracle1.clone()]));
@@ -137,7 +137,7 @@ fn setup_integration_test() -> IntegrationTestEnv {
     );
 
     // Deploy RWA Token
-    let token_id = env.register_contract(None, RWAToken);
+    let token_id = env.register(RWAToken, ());
     let rwa_token = RWATokenClient::new(&env, &token_id);
 
     // Register currency token for dividends
@@ -171,7 +171,6 @@ fn setup_integration_test() -> IntegrationTestEnv {
         rwa_token,
         custody_validator,
         oracle1,
-        base_currency,
     }
 }
 
@@ -261,6 +260,7 @@ fn test_complete_asset_lifecycle() {
         &Symbol::new(&t.env, "USDC"),
         &10_000i128,
         &(t.env.ledger().timestamp() + 86400 * 30),
+        &crate::dividend_distributor::DistributionCategory::Regular,
         &Map::new(&t.env),
     );
 
@@ -764,7 +764,7 @@ fn test_full_workflow_end_to_end() {
     let t = setup_integration_test();
 
     // Reset budget before workflow for gas tracking
-    t.env.budget().reset_default();
+    t.env.cost_estimate().budget().reset_default();
 
     // Step 1: Initialize RWA Token
     t.rwa_token.initialize(
@@ -812,6 +812,7 @@ fn test_full_workflow_end_to_end() {
         &Symbol::new(&t.env, "USDC"),
         &50_000i128,
         &(t.env.ledger().timestamp() + 86400 * 30),
+        &crate::dividend_distributor::DistributionCategory::Regular,
         &Map::new(&t.env),
     );
 
@@ -865,8 +866,8 @@ fn test_full_workflow_end_to_end() {
     assert!(claim_info2.is_some());
 
     // Gas tracking: verify the full workflow stays within budget
-    let gas_used = t.env.budget().cpu_instruction_cost();
-    let mem_bytes = t.env.budget().memory_bytes_cost();
+    let gas_used = t.env.cost_estimate().budget().cpu_instruction_cost();
+    let mem_bytes = t.env.cost_estimate().budget().memory_bytes_cost();
 
     // Full workflow should complete well within Soroban transaction limits
     // (max ~100M CPU instructions, ~40MB memory per transaction)
@@ -889,7 +890,7 @@ fn test_full_workflow_end_to_end() {
     let attestation = CustodyAttestation {
         asset_id: t.rwa_token.address.clone(),
         custodian: t.admin.clone(),
-        location: Symbol::new(&t.env, "NYC Vault"),
+        location: Symbol::new(&t.env, "NYC_Vault"),
         condition: Symbol::new(&t.env, "excellent"),
         value: 1_000_000i128,
         timestamp: t.env.ledger().timestamp(),
@@ -959,6 +960,7 @@ fn test_unauthorized_access_rejection() {
             &Symbol::new(&t.env, "USDC"),
             &10_000i128,
             &(t.env.ledger().timestamp() + 86400),
+            &crate::dividend_distributor::DistributionCategory::Regular,
             &Map::new(&t.env),
         );
     }));
@@ -1010,6 +1012,7 @@ fn test_deploy_kyc_dividend_custody_workflow() {
         &Symbol::new(&t.env, "USDC"),
         &10_000i128,
         &(t.env.ledger().timestamp() + 86400 * 30),
+        &crate::dividend_distributor::DistributionCategory::Regular,
         &Map::new(&t.env),
     );
 
@@ -1023,7 +1026,7 @@ fn test_deploy_kyc_dividend_custody_workflow() {
     let attestation = CustodyAttestation {
         asset_id: t.rwa_token.address.clone(),
         custodian: t.admin.clone(),
-        location: Symbol::new(&t.env, "Vault London"),
+        location: Symbol::new(&t.env, "Vault_London"),
         condition: Symbol::new(&t.env, "good"),
         value: 500_000i128,
         timestamp: t.env.ledger().timestamp(),
@@ -1061,7 +1064,7 @@ fn test_custody_attestation_expiry_and_invalidation() {
     let attestation = CustodyAttestation {
         asset_id: t.rwa_token.address.clone(),
         custodian: t.admin.clone(),
-        location: Symbol::new(&t.env, "Vault London"),
+        location: Symbol::new(&t.env, "Vault_London"),
         condition: Symbol::new(&t.env, "good"),
         value: 500_000i128,
         timestamp: t.env.ledger().timestamp(),
@@ -1094,7 +1097,7 @@ fn test_custody_attestation_auto_expiry_check() {
     let attestation = CustodyAttestation {
         asset_id: t.rwa_token.address.clone(),
         custodian: t.admin.clone(),
-        location: Symbol::new(&t.env, "Vault NY"),
+        location: Symbol::new(&t.env, "Vault_NY"),
         condition: Symbol::new(&t.env, "good"),
         value: 500_000i128,
         timestamp: t.env.ledger().timestamp(),

@@ -2,7 +2,7 @@
 
 use soroban_sdk::{
     testutils::{Address as _, Events as _},
-    Address, BytesN, Env, Map, Symbol, TryFromVal as _, TryIntoVal as _, Vec,
+    Address, BytesN, Env, Map, Symbol, TryIntoVal as _, Vec,
 };
 
 use crate::{
@@ -27,11 +27,11 @@ fn setup() -> GovEnv {
     let admin = Address::generate(&env);
     let owner2 = Address::generate(&env);
 
-    let compliance_id = env.register_contract(None, ComplianceRegistry);
+    let compliance_id = env.register(ComplianceRegistry, ());
     let compliance = ComplianceRegistryClient::new(&env, &compliance_id);
     compliance.initialize(&admin, &admin, &false, &false);
 
-    let token_id = env.register_contract(None, RWAToken);
+    let token_id = env.register(RWAToken, ());
     let token = RWATokenClient::new(&env, &token_id);
     token.initialize(
         &admin,
@@ -48,7 +48,12 @@ fn setup() -> GovEnv {
     // SAFETY: env lifetime is tied to the test scope.
     let token: RWATokenClient<'static> = unsafe { core::mem::transmute(token) };
 
-    GovEnv { env, admin, owner2, token }
+    GovEnv {
+        env,
+        admin,
+        owner2,
+        token,
+    }
 }
 
 fn init_governance(g: &GovEnv, owners: &Vec<Address>, threshold: u32, timelock: u64) {
@@ -60,11 +65,13 @@ fn assert_event_published(env: &Env, name: &str) {
     for event in env.events().all().iter() {
         let topics = event.1;
         let topic = topics.get(0);
-        if topic.is_some() {
-            let sym: Option<Symbol> = topic.unwrap().try_into_val(env).ok();
-            if sym.is_some() && sym.unwrap() == Symbol::new(env, name) {
-                published = true;
-                break;
+        if let Some(topic) = topic {
+            let sym: Result<Symbol, _> = topic.try_into_val(env);
+            if let Ok(sym) = sym {
+                if sym == Symbol::new(env, name) {
+                    published = true;
+                    break;
+                }
             }
         }
     }
@@ -153,7 +160,8 @@ fn locked_tokens_do_not_count_toward_minimum() {
 
     // owner2 holds 100_000 total but 80_000 is locked -> 20_000 unlocked.
     g.token.mint(&g.admin, &g.owner2, &100_000i128);
-    g.token.lock_tokens(&g.owner2, &g.owner2, &80_000i128, &3600u64);
+    g.token
+        .lock_tokens(&g.owner2, &g.owner2, &80_000i128, &3600u64);
     shared_governance::set_min_proposal_balance(&g.env, g.admin.clone(), 50_000u128);
     shared_governance::set_stake_token(&g.env, g.admin.clone(), g.token.address.clone());
 
@@ -304,12 +312,7 @@ fn non_council_member_cannot_veto() {
     let id = make_proposal(&g);
 
     let c1 = Address::generate(&g.env);
-    shared_governance::update_council(
-        &g.env,
-        g.admin.clone(),
-        Vec::from_array(&g.env, [c1]),
-        1,
-    );
+    shared_governance::update_council(&g.env, g.admin.clone(), Vec::from_array(&g.env, [c1]), 1);
 
     let outsider = Address::generate(&g.env);
     shared_governance::veto_proposal(g.env.clone(), outsider, id);

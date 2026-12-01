@@ -1,5 +1,5 @@
-use soroban_sdk::{contracterror, contracttype, Address, Env, Symbol, Vec, panic_with_error};
 use crate::auth::{assert_admin, AuthError};
+use soroban_sdk::{contracterror, contracttype, panic_with_error, Address, Env, Symbol, Vec};
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -42,11 +42,6 @@ pub struct MfaAction {
     pub executable_after: u64,
     pub executed: bool,
 }
-
-const KEY_REQUIRED_APPROVALS: &str = "mfa_required_approvals";
-const KEY_TIMELOCK_SECONDS: &str = "mfa_timelock_seconds";
-const KEY_AUTHORIZED: &str = "mfa_authorized";
-const KEY_ACTIONS: &str = "mfa_actions";
 
 // ── admin primitives ──────────────────────────────────────────────────────────
 

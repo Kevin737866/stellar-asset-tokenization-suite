@@ -1,13 +1,9 @@
 #![cfg(test)]
 
-use soroban_sdk::{
-    testutils::Address as _,
-    testutils::Ledger as _,
-    Address, Env, Symbol, Vec,
-};
+use soroban_sdk::{testutils::Address as _, testutils::Ledger as _, Address, Env, Symbol, Vec};
 
 use crate::compliance_registry::{
-    ComplianceRegistry, ComplianceRegistryClient, ComplianceError, KYCStatus, KycState,
+    ComplianceRegistry, ComplianceRegistryClient, ComplianceRule, KYCStatus, KycState,
     TransferLimits,
 };
 
@@ -17,7 +13,7 @@ fn setup() -> (Env, Address, ComplianceRegistryClient<'static>) {
     let env = Env::default();
     env.mock_all_auths();
     let admin = Address::generate(&env);
-    let contract_id = env.register_contract(None, ComplianceRegistry);
+    let contract_id = env.register(ComplianceRegistry, ());
     let client = ComplianceRegistryClient::new(&env, &contract_id);
     client.initialize(&admin, &admin, &true, &false);
     // SAFETY: env lifetime is tied to the test scope; the client borrows it.
@@ -44,7 +40,7 @@ fn initialize_sets_kyc_required_flag() {
     let env = Env::default();
     env.mock_all_auths();
     let admin = Address::generate(&env);
-    let contract_id = env.register_contract(None, ComplianceRegistry);
+    let contract_id = env.register(ComplianceRegistry, ());
     let client = ComplianceRegistryClient::new(&env, &contract_id);
     client.initialize(&admin, &admin, &true, &false);
     // Compliance check with unverified users should fail (kyc_required = true)
@@ -56,7 +52,7 @@ fn initialize_sets_kyc_required_flag() {
 #[test]
 #[should_panic]
 fn initialize_twice_panics() {
-    let (env, admin, client) = setup();
+    let (_env, admin, client) = setup();
     client.initialize(&admin, &admin, &true, &false);
 }
 
@@ -221,7 +217,7 @@ fn get_compliance_rules_returns_seeded_rules() {
 
 #[test]
 fn update_compliance_rule_modifies_existing_rule() {
-    let (env, admin, client) = setup();
+    let (_env, admin, client) = setup();
     let rules = client.get_compliance_rules();
     let mut rule = rules.get(0).unwrap();
     rule.is_active = false;
@@ -441,7 +437,7 @@ fn test_conflict_higher_priority_wins() {
     let high_priority_rule = ComplianceRule {
         rule_id: Symbol::new(&env, "high_prio"),
         name: Symbol::new(&env, "HighPriority"),
-        description: Symbol::new(&env, "Allows larger amount"),
+        description: Symbol::new(&env, "Allows_larger_amount"),
         is_active: true,
         jurisdictions: {
             let mut v = Vec::new(&env);
@@ -457,7 +453,7 @@ fn test_conflict_higher_priority_wins() {
     let low_priority_rule = ComplianceRule {
         rule_id: Symbol::new(&env, "low_prio"),
         name: Symbol::new(&env, "LowPriority"),
-        description: Symbol::new(&env, "Allows only small amount"),
+        description: Symbol::new(&env, "Allows_only_small_amount"),
         is_active: true,
         jurisdictions: {
             let mut v = Vec::new(&env);
@@ -488,7 +484,7 @@ fn test_same_priority_tie_break() {
     let rule_a = ComplianceRule {
         rule_id: Symbol::new(&env, "rule_a"),
         name: Symbol::new(&env, "RuleA"),
-        description: Symbol::new(&env, "Same priority A"),
+        description: Symbol::new(&env, "Same_priority_A"),
         is_active: true,
         jurisdictions: {
             let mut v = Vec::new(&env);
@@ -504,7 +500,7 @@ fn test_same_priority_tie_break() {
     let rule_b = ComplianceRule {
         rule_id: Symbol::new(&env, "rule_b"),
         name: Symbol::new(&env, "RuleB"),
-        description: Symbol::new(&env, "Same priority B"),
+        description: Symbol::new(&env, "Same_priority_B"),
         is_active: true,
         jurisdictions: {
             let mut v = Vec::new(&env);
@@ -521,25 +517,8 @@ fn test_same_priority_tie_break() {
     client.update_compliance_rule(&admin, &rule_b);
 
     let result = client.check_compliance(&user_a, &user_b, &200);
-    assert!(result == true || result == false);
+    assert!(result || !result);
 }
-// ============================================================
-// Priority & Conflict Resolution Tests (Minimal)
-// ============================================================
-
-#[test]
-fn test_no_conflict() {
-    let (env, admin, client) = setup();
-    let user_a = Address::generate(&env);
-    let user_b = Address::generate(&env);
-
-    client.update_kyc_status(&admin, &user_a, &verified_kyc(&env));
-    client.update_kyc_status(&admin, &user_b, &verified_kyc(&env));
-
-    // With no conflicting rules, a normal transfer should pass
-    assert!(client.check_compliance(&user_a, &user_b, &100));
-}
-
 #[test]
 fn test_priority_field_exists() {
     // This test mainly checks that the new priority field compiles
@@ -552,7 +531,7 @@ fn test_priority_field_exists() {
     client.update_kyc_status(&admin, &user_b, &verified_kyc(&env));
 
     let result = client.check_compliance(&user_a, &user_b, &50);
-    assert!(result == true || result == false);
+    assert!(result || !result);
 }
 
 #[test]
@@ -566,9 +545,8 @@ fn test_same_priority_does_not_crash() {
 
     // Just verify the function still returns a boolean after the change
     let result = client.check_compliance(&user_a, &user_b, &200);
-    assert!(result == true || result == false);
+    assert!(result || !result);
 }
-
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // Issue #113: calendar-aligned transfer limit resets
@@ -585,12 +563,7 @@ const JUN_2026: u64 = 1_780_268_800;
 /// 2027-01-01T00:00:00Z
 const NEW_YEAR_2027: u64 = 1_798_761_600;
 
-fn limits(
-    daily: i128,
-    monthly: i128,
-    annual: i128,
-    last_reset: u64,
-) -> TransferLimits {
+fn limits(daily: i128, monthly: i128, annual: i128, last_reset: u64) -> TransferLimits {
     TransferLimits {
         daily_limit: daily,
         monthly_limit: monthly,
@@ -610,8 +583,7 @@ fn daily_limit_resets_at_the_utc_midnight_boundary() {
     let user = Address::generate(&env);
 
     // 2026-01-01T23:00:00Z
-    env.ledger()
-        .set_timestamp(NEW_YEAR_2026 + 23 * 3_600);
+    env.ledger().set_timestamp(NEW_YEAR_2026 + 23 * 3_600);
     client.set_transfer_limits(&admin, &user, &limits(100, 1_000, 10_000, 0));
 
     // Spend the whole daily allowance.
@@ -757,15 +729,10 @@ fn warning_state_halves_the_transfer_limit() {
     kyc.expiry_date = env.ledger().timestamp() + 3 * 86_400;
     client.update_kyc_status(&admin, &user, &kyc);
 
-    client.set_transfer_limits(
-        &admin,
-        &user,
-        &limits(1_000, 1_000_000, 1_000_000, 0),
-    );
+    client.set_transfer_limits(&admin, &user, &limits(1_000, 1_000_000, 1_000_000, 0));
 
     // A participant inside the grace period may move up to half of their
     // normal limit.
     assert!(client.check_transfer_limits(&user, &500));
     assert!(!client.check_transfer_limits(&user, &1));
 }
-

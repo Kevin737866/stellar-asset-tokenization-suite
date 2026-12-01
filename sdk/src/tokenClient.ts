@@ -1,18 +1,18 @@
-import { 
-  Server, 
-  TransactionBuilder, 
-  Networks, 
-  Account, 
+import {
+  TransactionBuilder,
+  Networks,
+  Account,
   Address,
   Contract,
   xdr,
-  ScInt
-} from 'stellar-sdk';
-import type { 
-  AssetInfo, 
-  Balance, 
-  TransferOptions, 
-  TransactionOptions, 
+  ScInt,
+  SorobanRpc
+} from '@stellar/stellar-sdk';
+import type {
+  AssetInfo,
+  Balance,
+  TransferOptions,
+  TransactionOptions,
   RWASDKConfig,
   ErrorCode,
 } from './types';
@@ -34,7 +34,7 @@ import { createLogger, Logger } from './logger';
 import { validateAddress, validateAmount, validateNonEmptyString, validatePositiveInteger, validateServerUrl, validateRange } from './validation';
 
 export class TokenClient {
-  private server: Server;
+  private server: InstanceType<typeof SorobanRpc.Server>;
   private contract: Contract;
   private config: RWASDKConfig;
   private tokenAddress: Address;
@@ -43,7 +43,7 @@ export class TokenClient {
   constructor(config: RWASDKConfig, tokenAddress: Address) {
     validateAddress(tokenAddress, 'tokenAddress');
     this.config = config;
-    this.server = new Server(config.stellar.serverUrl);
+    this.server = new SorobanRpc.Server(config.stellar.serverUrl);
     this.tokenAddress = tokenAddress;
     this.contract = new Contract(tokenAddress);
     this.logger = createLogger('TokenClient');
@@ -92,7 +92,7 @@ export class TokenClient {
     this.logger.info('Transferring tokens', { from: from.toString(), to: to.toString(), amount });
     try {
       const account = await this.server.getAccount(from.toString());
-      
+
       const call = this.contract.call(
         'transfer',
         new Address(from),
@@ -134,7 +134,7 @@ export class TokenClient {
     this.logger.info('Minting tokens', { to: to.toString(), amount });
     try {
       const account = await this.server.getAccount(admin.toString());
-      
+
       const call = this.contract.call(
         'mint',
         new Address(to),
@@ -173,7 +173,7 @@ export class TokenClient {
     this.logger.info('Burning tokens', { owner: owner.toString(), amount });
     try {
       const account = await this.server.getAccount(owner.toString());
-      
+
       const call = this.contract.call(
         'burn',
         new Address(owner),
@@ -214,7 +214,7 @@ export class TokenClient {
     this.logger.info('Locking tokens', { owner: owner.toString(), amount, lockPeriod });
     try {
       const account = await this.server.getAccount(owner.toString());
-      
+
       const call = this.contract.call(
         'lock_tokens',
         new Address(owner),
@@ -254,7 +254,7 @@ export class TokenClient {
     this.logger.info('Unlocking tokens', { owner: owner.toString(), amount });
     try {
       const account = await this.server.getAccount(owner.toString());
-      
+
       const call = this.contract.call(
         'unlock_tokens',
         new Address(owner),
@@ -288,7 +288,7 @@ export class TokenClient {
     this.logger.info('Pausing token transfers');
     try {
       const account = await this.server.getAccount(admin.toString());
-      
+
       const call = this.contract.call('pause');
 
       const transaction = new TransactionBuilder(account, {
@@ -318,7 +318,7 @@ export class TokenClient {
     this.logger.info('Unpausing token transfers');
     try {
       const account = await this.server.getAccount(admin.toString());
-      
+
       const call = this.contract.call('unpause');
 
       const transaction = new TransactionBuilder(account, {
@@ -348,7 +348,7 @@ export class TokenClient {
     this.logger.info('Freezing token');
     try {
       const account = await this.server.getAccount(admin.toString());
-      
+
       const call = this.contract.call('freeze');
 
       const transaction = new TransactionBuilder(account, {
@@ -378,7 +378,7 @@ export class TokenClient {
     this.logger.info('Unfreezing token');
     try {
       const account = await this.server.getAccount(admin.toString());
-      
+
       const call = this.contract.call('unfreeze');
 
       const transaction = new TransactionBuilder(account, {
@@ -412,7 +412,7 @@ export class TokenClient {
   }> {
     try {
       const tokenInfo = await this.getTokenInfo();
-      
+
       return {
         totalSupply: tokenInfo.totalSupply,
         circulatingSupply: tokenInfo.totalSupply,
@@ -508,9 +508,9 @@ export class TokenClient {
     validateAmount(amount, 'amount');
     try {
       const result = await this.contract.call(
-        'check_transfer_compliance', 
-        new Address(from), 
-        new Address(to), 
+        'check_transfer_compliance',
+        new Address(from),
+        new Address(to),
         new ScInt(amount, xdr.ScValType.ScvI128)
       );
       const isAllowed = scValToNative(result.result);

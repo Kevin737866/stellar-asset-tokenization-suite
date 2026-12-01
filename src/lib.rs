@@ -1,23 +1,25 @@
-use soroban_sdk::{contract, contractimpl, contracttype, Address, Env, Map, Symbol, Vec, String};
+#![allow(clippy::too_many_arguments)]
 
-pub mod asset_factory;
+use soroban_sdk::{contract, contractimpl, contracttype, Address, Env, Map, String, Symbol, Vec};
+
+pub mod art;
 pub mod asset_class_handlers;
+pub mod asset_factory;
 pub mod auth;
+pub mod carbon_credit;
+pub mod commodity;
 pub mod compliance_registry;
 pub mod custody_validator;
 pub mod dividend_distributor;
+pub mod intellectual_property;
+pub mod invoice;
+pub mod real_estate;
+pub mod renewable_energy;
 pub mod rwa_token;
 pub mod secondary_market;
+pub mod security;
 pub mod shared_admin;
 pub mod shared_governance;
-pub mod real_estate;
-pub mod commodity;
-pub mod invoice;
-pub mod intellectual_property;
-pub mod security;
-pub mod art;
-pub mod carbon_credit;
-pub mod renewable_energy;
 
 #[cfg(test)]
 mod tests;
@@ -84,7 +86,7 @@ impl StellarRWASuite {
 
     pub fn init_secondary_market(
         env: Env,
-        auth: Address,
+        _auth: Address,
         market: Address,
         admin: Address,
         base_currency: Address,
