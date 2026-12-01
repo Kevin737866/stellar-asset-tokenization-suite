@@ -10,6 +10,8 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Loader2, TrendingUp, Clock, DollarSign, History, Settings, Zap } from 'lucide-react';
+import { formatCompactAmount, formatCompactCurrency } from './panelLayout';
+import { usePanelDensity } from './usePanelDensity';
 
 interface DividendDistribution {
   distributionId: number;
@@ -81,6 +83,10 @@ export default function DividendPanel({
   });
   const [claimSuccess, setClaimSuccess] = useState<string | null>(null);
   const [claimError, setClaimError] = useState<string | null>(null);
+
+  // Compact (mobile) density: abbreviated yield figures, tighter cards and
+  // full-width claim actions below the `sm` breakpoint (issue #436).
+  const isCompact = usePanelDensity() === 'compact';
 
   // Sort distributions by deadline (closest first) and active status
   const sortedDistributions = useMemo(() => {
@@ -229,54 +235,72 @@ export default function DividendPanel({
     >
       {/* Yield Summary Cards */}
       <div
-        className="grid grid-cols-1 md:grid-cols-3 gap-4"
+        className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4"
         role="region"
         aria-label="Dividend yield summary"
       >
         <Card>
-          <CardContent className="p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-gray-600 dark:text-gray-300" id="total-earned-label">
+          <CardContent className="p-4 sm:p-6">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-medium text-gray-600 dark:text-gray-300" id="total-earned-label">
                   Total Earned
                 </p>
-                <p className="text-2xl font-bold" aria-labelledby="total-earned-label">
-                  ${parseFloat(yieldSummary.totalEarned || '0').toLocaleString()}
+                <p
+                  className="text-lg sm:text-2xl font-bold truncate"
+                  aria-labelledby="total-earned-label"
+                  title={isCompact ? `$${parseFloat(yieldSummary.totalEarned || '0').toLocaleString()}` : undefined}
+                >
+                  {isCompact
+                    ? formatCompactCurrency(parseFloat(yieldSummary.totalEarned || '0'))
+                    : `$${parseFloat(yieldSummary.totalEarned || '0').toLocaleString()}`}
                 </p>
               </div>
-              <DollarSign className="h-8 w-8 text-green-600" aria-hidden="true" />
+              <DollarSign className="h-6 w-6 sm:h-8 sm:w-8 shrink-0 text-green-600" aria-hidden="true" />
             </div>
           </CardContent>
         </Card>
 
         <Card>
-          <CardContent className="p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-gray-600 dark:text-gray-300" id="pending-label">
+          <CardContent className="p-4 sm:p-6">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-medium text-gray-600 dark:text-gray-300" id="pending-label">
                   Pending
                 </p>
-                <p className="text-2xl font-bold" aria-labelledby="pending-label">
-                  ${parseFloat(yieldSummary.pending || '0').toLocaleString()}
+                <p
+                  className="text-lg sm:text-2xl font-bold truncate"
+                  aria-labelledby="pending-label"
+                  title={isCompact ? `$${parseFloat(yieldSummary.pending || '0').toLocaleString()}` : undefined}
+                >
+                  {isCompact
+                    ? formatCompactCurrency(parseFloat(yieldSummary.pending || '0'))
+                    : `$${parseFloat(yieldSummary.pending || '0').toLocaleString()}`}
                 </p>
               </div>
-              <Clock className="h-8 w-8 text-yellow-600" aria-hidden="true" />
+              <Clock className="h-6 w-6 sm:h-8 sm:w-8 shrink-0 text-yellow-600" aria-hidden="true" />
             </div>
           </CardContent>
         </Card>
 
         <Card>
-          <CardContent className="p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-gray-600 dark:text-gray-300" id="apy-label">
+          <CardContent className="p-4 sm:p-6">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-medium text-gray-600 dark:text-gray-300" id="apy-label">
                   Annualized Yield
                 </p>
-                <p className="text-2xl font-bold" aria-labelledby="apy-label">
-                  {(yieldSummary.annualizedYield || 0).toFixed(2)}%
+                <p
+                  className="text-lg sm:text-2xl font-bold truncate"
+                  aria-labelledby="apy-label"
+                  title={isCompact ? `${(yieldSummary.annualizedYield || 0).toFixed(2)}%` : undefined}
+                >
+                  {isCompact
+                    ? `${formatCompactAmount(yieldSummary.annualizedYield || 0)}%`
+                    : `${(yieldSummary.annualizedYield || 0).toFixed(2)}%`}
                 </p>
               </div>
-              <TrendingUp className="h-8 w-8 text-blue-600" aria-hidden="true" />
+              <TrendingUp className="h-6 w-6 sm:h-8 sm:w-8 shrink-0 text-blue-600" aria-hidden="true" />
             </div>
           </CardContent>
         </Card>
@@ -296,11 +320,12 @@ export default function DividendPanel({
       )}
 
       {/* Action Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
           <Button
             onClick={handleClaimAll}
             disabled={isLoading || activeDistributions.length === 0}
+            className="w-full sm:w-auto"
             aria-label={
               activeDistributions.length === 0
                 ? 'No active distributions to claim'
@@ -338,6 +363,7 @@ export default function DividendPanel({
             onClick={() => setShowCreateForm(!showCreateForm)}
             aria-expanded={showCreateForm}
             aria-controls="create-distribution-form"
+            className="w-full sm:w-auto"
           >
             <Settings className="mr-2 h-4 w-4" aria-hidden="true" />
             {showCreateForm ? 'Cancel' : 'Create Distribution'}
@@ -352,7 +378,7 @@ export default function DividendPanel({
             <CardTitle>Create New Distribution</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
               <div className="space-y-2">
                 <Label htmlFor="dist-token-address">Token Address</Label>
                 <Input
@@ -417,6 +443,7 @@ export default function DividendPanel({
                 onClick={handleCreateDistribution}
                 disabled={!createForm.tokenAddress || !createForm.amount}
                 aria-label="Submit new distribution"
+                className="w-full sm:w-auto"
               >
                 Create Distribution
               </Button>
@@ -426,7 +453,7 @@ export default function DividendPanel({
       )}
 
       <Tabs defaultValue="active" className="space-y-6">
-        <TabsList className="grid w-full grid-cols-3" role="tablist" aria-label="Distribution tabs">
+        <TabsList className="grid w-full grid-cols-3 text-xs sm:text-sm" role="tablist" aria-label="Distribution tabs">
           <TabsTrigger value="active" role="tab" aria-selected="true">
             Active ({activeDistributions.length})
           </TabsTrigger>
@@ -463,11 +490,11 @@ export default function DividendPanel({
                   role="article"
                   aria-label={`Distribution ${dist.distributionId}: ${dist.currency} ${dist.totalAmount}`}
                 >
-                  <CardContent className="p-6">
-                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                      <div className="flex-1">
-                        <div className="flex items-center gap-2 mb-2">
-                          <h3 className="font-semibold text-lg">
+                  <CardContent className="p-4 sm:p-6">
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
+                      <div className="flex-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 mb-2">
+                          <h3 className="font-semibold text-base sm:text-lg">
                             Distribution #{dist.distributionId}
                           </h3>
                           <Badge
@@ -477,7 +504,7 @@ export default function DividendPanel({
                             {getTimeRemaining(new Date(dist.claimDeadline))}
                           </Badge>
                         </div>
-                        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
                           <div>
                             <p className="text-sm text-gray-600 dark:text-gray-400">Currency</p>
                             <p className="font-medium">{dist.currency}</p>
@@ -500,7 +527,7 @@ export default function DividendPanel({
                           </div>
                         </div>
                       </div>
-                      <div className="flex flex-col items-end gap-1">
+                      <div className="flex flex-col items-stretch gap-1 sm:items-end">
                         {gasEstimates[dist.distributionId] && (
                           <span className="text-xs text-gray-500 dark:text-gray-400" aria-label={`Estimated gas fee: ${gasEstimates[dist.distributionId].totalFee} stroops`}>
                             Gas: ~{gasEstimates[dist.distributionId].totalFee} stroops
@@ -509,6 +536,7 @@ export default function DividendPanel({
                         <Button
                           onClick={() => handleClaim(dist.distributionId)}
                           disabled={claimLoading[dist.distributionId] || isLoading}
+                          className="w-full sm:w-auto"
                           aria-label={`Claim dividend for distribution ${dist.distributionId}${gasEstimates[dist.distributionId] ? ', estimated gas: ' + gasEstimates[dist.distributionId].totalFee + ' stroops' : ''}`}
                         >
                           {claimLoading[dist.distributionId] ? (
@@ -536,7 +564,7 @@ export default function DividendPanel({
         <TabsContent value="history" className="space-y-4" role="tabpanel" aria-label="Claim history">
           {claimHistory.length === 0 ? (
             <Card>
-              <CardContent className="p-8 text-center">
+              <CardContent className="p-6 sm:p-8 text-center">
                 <History className="h-12 w-12 mx-auto text-gray-300 dark:text-gray-600 mb-4" aria-hidden="true" />
                 <p className="text-gray-500 dark:text-gray-400">No claim history</p>
                 <p className="text-sm text-gray-400 dark:text-gray-500 mt-1">
@@ -546,7 +574,7 @@ export default function DividendPanel({
             </Card>
           ) : (
             <Card>
-              <CardContent className="p-6">
+              <CardContent className="p-4 sm:p-6">
                 <div className="overflow-x-auto">
                   <table className="w-full" role="table" aria-label="Dividend claim history">
                     <thead>
@@ -593,7 +621,7 @@ export default function DividendPanel({
         <TabsContent value="past" className="space-y-4" role="tabpanel" aria-label="Past distributions">
           {pastDistributions.length === 0 ? (
             <Card>
-              <CardContent className="p-8 text-center">
+              <CardContent className="p-6 sm:p-8 text-center">
                 <History className="h-12 w-12 mx-auto text-gray-300 dark:text-gray-600 mb-4" aria-hidden="true" />
                 <p className="text-gray-500">No past distributions</p>
               </CardContent>
@@ -606,16 +634,16 @@ export default function DividendPanel({
                 role="article"
                 aria-label={`Past distribution ${dist.distributionId}`}
               >
-                <CardContent className="p-6">
+                <CardContent className="p-4 sm:p-6">
                   <div className="flex items-center justify-between">
                     <div>
-                      <div className="flex items-center gap-2 mb-2">
-                        <h3 className="font-semibold text-lg">
+                      <div className="flex flex-wrap items-center gap-2 mb-2">
+                        <h3 className="font-semibold text-base sm:text-lg">
                           Distribution #{dist.distributionId}
                         </h3>
                         <Badge variant="secondary">Closed</Badge>
                       </div>
-                      <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+                      <div className="grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4">
                         <div>
                           <p className="text-sm text-gray-600 dark:text-gray-400">Currency</p>
                           <p className="font-medium">{dist.currency}</p>

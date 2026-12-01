@@ -72,12 +72,55 @@ The dashboard never signs, sends, or moves funds.
 - **Malformed portfolio data** (missing `assets`, wrong types) never
   crashes the dashboard — it renders the `invalid` state.
 
+## Compact mobile layout
+
+> Issue
+> [#436](https://github.com/Kevin737866/stellar-asset-tokenization-suite/issues/436).
+> Rules: `ui/src/components/panelLayout.ts`. React binding:
+> `ui/src/components/usePanelDensity.ts`. Applied in
+> `OwnershipDashboard.tsx` and `DividendPanel.tsx`.
+
+The ownership dashboard and the dividend panel switch to a **compact**
+density on small screens. The breakpoint is **640 px, inclusive**, matching
+Tailwind's `sm:` breakpoint so CSS-driven classes and the JS density agree:
+
+| Viewport | Density |
+| --- | --- |
+| `≤ 640 px` | `compact` |
+| `> 640 px` | `comfortable` |
+
+What changes in the compact layout:
+
+- **Summary cards** become a two-column (dashboard) or single-column
+  (dividends) grid with tighter padding, smaller labels and icons.
+- **Summary values are abbreviated** (`$1.2K`, `$2.5M`, `12.3%`). The exact
+  value is always preserved in the element's `title`, and the accessible
+  name keeps the full figure, so nothing is lost for screen-reader or
+  hover users.
+- **Charts** shrink from 300 px to 200 px tall and the pie chart drops its
+  outside labels on compact screens (the tooltip and `aria-label` remain).
+- **Detail grids, action rows and unlock / claim lists** stack vertically
+  (`flex-col` → `sm:flex-row`), and claim / lock / create buttons go full
+  width on mobile.
+- **Tab labels** render at `text-xs` and grow to `text-sm` from `sm` up.
+
+Density detection is defensive: a non-numeric, zero, negative, `NaN` or
+`Infinity` viewport width falls back to the comfortable layout rather than
+crashing, and compact formatting renders malformed values as `—` — never
+`NaN` or `$NaN`.
+
 ## Verification
 
 ```bash
 cd ui && npm run type-check
 npm test -- --runInBand ui/src/components/__tests__/dashboardData.test.ts
+npm test -- --runInBand ui/src/components/__tests__/panelLayout.test.ts
 ```
+
+The `panelLayout.test.ts` regression tests cover density selection at the
+breakpoint boundaries, invalid width input, compact amount/currency
+formatting for thousands/millions/billions, unit promotion (`999,999` →
+`1.0M`, not `1000K`), negative values and the invalid-value fallback.
 
 The regression tests in
 `ui/src/components/__tests__/dashboardData.test.ts` cover safe number

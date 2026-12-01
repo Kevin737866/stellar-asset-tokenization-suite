@@ -3,6 +3,11 @@ import { Address } from 'stellar-sdk';
 import { StellarRWASDK } from '../../sdk/src';
 import { AssetInfo, OrderBook, Trade, Order, OrderType } from '../../sdk/src/types';
 import { useToast, useErrorTranslator } from './Toast';
+import {
+  buildOrderCostPreview,
+  QUOTE_CURRENCY,
+  QUOTE_CURRENCY_DECIMALS,
+} from './orderFees';
 
 interface SecondaryMarketProps {
   sdk: StellarRWASDK;
@@ -19,8 +24,10 @@ const isPositiveFiniteNumber = (value: string): boolean => {
   const parsedValue = Number(normalizedValue);
   return Number.isFinite(parsedValue) && parsedValue > 0;
 };
-const QUOTE_CURRENCY = 'USDC';
-const QUOTE_CURRENCY_DECIMALS = 6;
+
+/** Format a quote-currency amount for display without losing sub-unit precision. */
+const formatQuoteAmount = (value: string): string =>
+  Number(value).toLocaleString(undefined, { maximumFractionDigits: QUOTE_CURRENCY_DECIMALS });
 
 const SecondaryMarket: React.FC<SecondaryMarketProps> = ({ sdk, asset, userAddress }) => {
   const toast = useToast();
@@ -59,6 +66,14 @@ const SecondaryMarket: React.FC<SecondaryMarketProps> = ({ sdk, asset, userAddre
     price: string;
     amount: string;
   } | null>(null);
+
+  // Estimated gross value, fees, net proceeds (sell) and total cost (buy),
+  // recalculated from the form inputs and the debounced fee estimate. `null`
+  // while the inputs are invalid, so no misleading figures are shown.
+  const costPreview = useMemo(
+    () => buildOrderCostPreview({ side, price, amount, fee: feePreview }),
+    [side, price, amount, feePreview]
+  );
 
   const chartData = useMemo(() => {
     if (!trades || trades.length === 0) return [];
@@ -490,23 +505,51 @@ const SecondaryMarket: React.FC<SecondaryMarketProps> = ({ sdk, asset, userAddre
               </div>
             </div>
 
-            {feePreview && (
-              <div className="bg-blue-50 dark:bg-blue-950 border border-blue-200 dark:border-blue-800 rounded-lg p-3 mb-3 text-sm">
-                <div className="font-medium text-blue-800 dark:text-blue-300 mb-1">Fee Preview</div>
-                <div className="grid grid-cols-3 gap-2 text-xs text-gray-600 dark:text-gray-400">
+            {costPreview && (
+              <div
+                className="bg-blue-50 dark:bg-blue-950 border border-blue-200 dark:border-blue-800 rounded-lg p-3 mb-3 text-sm"
+                role="status"
+                aria-live="polite"
+                aria-label="Estimated order cost"
+              >
+                <div className="font-medium text-blue-800 dark:text-blue-300 mb-1">Order Estimate</div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-3 gap-y-2 text-xs text-gray-600 dark:text-gray-400">
+                  <div>
+                    <span className="block text-gray-400">Gross Value</span>
+                    <span className="font-medium" aria-label={`Gross order value: ${costPreview.grossValue} ${costPreview.quoteCurrency}`}>
+                      {formatQuoteAmount(costPreview.grossValue)} {costPreview.quoteCurrency}
+                    </span>
+                  </div>
                   <div>
                     <span className="block text-gray-400">Base Fee</span>
-                    <span className="font-medium">{feePreview.baseFee} {feePreview.feeCurrency}</span>
+                    <span className="font-medium" aria-label={`Estimated base fee: ${costPreview.baseFee ?? 'unavailable'}`}>
+                      {costPreview.baseFee !== null ? `${costPreview.baseFee} ${costPreview.feeCurrency}` : 'Unavailable'}
+                    </span>
                   </div>
                   <div>
                     <span className="block text-gray-400">Trading Fee</span>
-                    <span className="font-medium">{feePreview.tradingFee} {feePreview.feeCurrency}</span>
+                    <span className="font-medium" aria-label={`Estimated trading fee: ${costPreview.tradingFee ?? 'unavailable'}`}>
+                      {costPreview.tradingFee !== null ? `${costPreview.tradingFee} ${costPreview.feeCurrency}` : 'Unavailable'}
+                    </span>
                   </div>
                   <div>
-                    <span className="block text-gray-400">Total</span>
-                    <span className="font-medium text-blue-700 dark:text-blue-300">{feePreview.totalFee} {feePreview.feeCurrency}</span>
+                    <span className="block text-gray-400">
+                      {costPreview.side === 'sell' ? 'Net Proceeds' : 'Total Cost'}
+                    </span>
+                    <span className="font-medium text-blue-700 dark:text-blue-300">
+                      {costPreview.side === 'sell'
+                        ? costPreview.netProceeds !== null
+                          ? `${formatQuoteAmount(costPreview.netProceeds)} ${costPreview.quoteCurrency}`
+                          : 'Not available'
+                        : costPreview.totalCost !== null
+                          ? `${formatQuoteAmount(costPreview.totalCost)} ${costPreview.quoteCurrency}`
+                          : 'Not available'}
+                    </span>
                   </div>
                 </div>
+                <p className="mt-2 text-[11px] leading-snug text-gray-500 dark:text-gray-400">
+                  {costPreview.note} Estimates are indicative; the network confirms final amounts on submission.
+                </p>
               </div>
             )}
 

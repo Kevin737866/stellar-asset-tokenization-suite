@@ -41,6 +41,8 @@ import {
   toSafeNumber,
   validateDashboardPortfolio,
 } from './dashboardData';
+import { formatCompactAmount, formatCompactCurrency } from './panelLayout';
+import { usePanelDensity } from './usePanelDensity';
 
 /**
  * Ownership dashboard: portfolio overview, holdings, dividends and voting.
@@ -85,6 +87,10 @@ export default function OwnershipDashboard({
 }: OwnershipDashboardProps) {
   const toast = useToast();
   const translateError = useErrorTranslator();
+
+  // Compact (mobile) density: abbreviated summary values, shorter charts and
+  // stacked action rows below the `sm` breakpoint (issue #436).
+  const isCompact = usePanelDensity() === 'compact';
 
   const [selectedAsset, setSelectedAsset] = useState<AssetHolding | null>(null);
   const [lockAmount, setLockAmount] = useState('');
@@ -246,7 +252,7 @@ export default function OwnershipDashboard({
   if (isLoading) {
     return (
       <div className="max-w-6xl mx-auto space-y-6">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           {[1, 2, 3, 4].map((i) => (
             <Card key={i}>
               <CardContent className="p-6">
@@ -277,74 +283,77 @@ export default function OwnershipDashboard({
 
       {/* Overview Cards */}
       <div
-        className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4"
+        className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4"
         role="region"
         aria-label="Portfolio overview"
       >
         <Card>
-          <CardContent className="p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-gray-600 dark:text-gray-300" id="total-value-label">Total Portfolio Value</p>
+          <CardContent className="p-4 sm:p-6">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-medium text-gray-600 dark:text-gray-300" id="total-value-label">Total Portfolio Value</p>
                 <p
-                  className="text-2xl font-bold"
+                  className="text-lg sm:text-2xl font-bold truncate"
                   aria-labelledby="total-value-label"
+                  title={isCompact ? `$${totalValue.toLocaleString()}` : undefined}
                 >
-                  ${totalValue.toLocaleString()}
+                  {isCompact ? formatCompactCurrency(totalValue) : `$${totalValue.toLocaleString()}`}
                 </p>
               </div>
-              <DollarSign className="h-8 w-8 text-green-600" aria-hidden="true" />
+              <DollarSign className="h-6 w-6 sm:h-8 sm:w-8 shrink-0 text-green-600" aria-hidden="true" />
             </div>
           </CardContent>
         </Card>
 
         <Card>
-          <CardContent className="p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-gray-600 dark:text-gray-300" id="total-dividends-label">Total Dividends</p>
+          <CardContent className="p-4 sm:p-6">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-medium text-gray-600 dark:text-gray-300" id="total-dividends-label">Total Dividends</p>
                 <p
-                  className="text-2xl font-bold"
+                  className="text-lg sm:text-2xl font-bold truncate"
                   aria-labelledby="total-dividends-label"
+                  title={isCompact ? `$${totalDividends.toLocaleString()}` : undefined}
                 >
-                  ${totalDividends.toLocaleString()}
+                  {isCompact ? formatCompactCurrency(totalDividends) : `$${totalDividends.toLocaleString()}`}
                 </p>
               </div>
-              <TrendingUp className="h-8 w-8 text-blue-600" aria-hidden="true" />
+              <TrendingUp className="h-6 w-6 sm:h-8 sm:w-8 shrink-0 text-blue-600" aria-hidden="true" />
             </div>
           </CardContent>
         </Card>
 
         <Card>
-          <CardContent className="p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-gray-600 dark:text-gray-300" id="voting-power-label">Voting Power</p>
+          <CardContent className="p-4 sm:p-6">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-medium text-gray-600 dark:text-gray-300" id="voting-power-label">Voting Power</p>
                 <p
-                  className="text-2xl font-bold"
+                  className="text-lg sm:text-2xl font-bold truncate"
                   aria-labelledby="voting-power-label"
+                  title={isCompact ? totalVotingPower.toLocaleString() : undefined}
                 >
-                  {totalVotingPower.toLocaleString()}
+                  {isCompact ? formatCompactAmount(totalVotingPower) : totalVotingPower.toLocaleString()}
                 </p>
               </div>
-              <Vote className="h-8 w-8 text-purple-600" aria-hidden="true" />
+              <Vote className="h-6 w-6 sm:h-8 sm:w-8 shrink-0 text-purple-600" aria-hidden="true" />
             </div>
           </CardContent>
         </Card>
 
         <Card>
-          <CardContent className="p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-gray-600 dark:text-gray-300" id="assets-held-label">Assets Held</p>
+          <CardContent className="p-4 sm:p-6">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-medium text-gray-600 dark:text-gray-300" id="assets-held-label">Assets Held</p>
                 <p
-                  className="text-2xl font-bold"
+                  className="text-lg sm:text-2xl font-bold"
                   aria-labelledby="assets-held-label"
                 >
                   {holdings.length}
                 </p>
               </div>
-              <Wallet className="h-8 w-8 text-orange-600" aria-hidden="true" />
+              <Wallet className="h-6 w-6 sm:h-8 sm:w-8 shrink-0 text-orange-600" aria-hidden="true" />
             </div>
           </CardContent>
         </Card>
@@ -392,7 +401,7 @@ export default function OwnershipDashboard({
         </Card>
       ) : (
       <Tabs defaultValue="overview" className="space-y-6">
-        <TabsList className="grid w-full grid-cols-4" role="tablist" aria-label="Dashboard sections">
+        <TabsList className="grid w-full grid-cols-4 text-xs sm:text-sm" role="tablist" aria-label="Dashboard sections">
           <TabsTrigger value="overview" role="tab" aria-selected="true">Overview</TabsTrigger>
           <TabsTrigger value="assets" role="tab">Assets</TabsTrigger>
           <TabsTrigger value="dividends" role="tab">Dividends</TabsTrigger>
@@ -415,15 +424,19 @@ export default function OwnershipDashboard({
                   role="img"
                   aria-label={`Pie chart showing portfolio distribution across ${pieChartData.length} assets`}
                 >
-                  <ResponsiveContainer width="100%" height={300}>
+                  <ResponsiveContainer width="100%" height={isCompact ? 200 : 300}>
                     <PieChart>
                       <Pie
                         data={pieChartData}
                         cx="50%"
                         cy="50%"
                         labelLine={false}
-                        label={({ name, percentage }) => `${name} ${percentage.toFixed(1)}%`}
-                        outerRadius={80}
+                        label={
+                          isCompact
+                            ? false
+                            : ({ name, percentage }) => `${name} ${percentage.toFixed(1)}%`
+                        }
+                        outerRadius={isCompact ? 60 : 80}
                         fill="#8884d8"
                         dataKey="value"
                       >
@@ -451,7 +464,7 @@ export default function OwnershipDashboard({
                   role="img"
                   aria-label={`Bar chart showing asset performance for ${barChartData.length} assets`}
                 >
-                  <ResponsiveContainer width="100%" height={300}>
+                  <ResponsiveContainer width="100%" height={isCompact ? 200 : 300}>
                     <BarChart data={barChartData}>
                       <CartesianGrid strokeDasharray="3 3" />
                       <XAxis dataKey="name" />
@@ -486,9 +499,9 @@ export default function OwnershipDashboard({
                   }
                 }}
               >
-                <CardContent className="p-6">
+                <CardContent className="p-4 sm:p-6">
                   <div className="flex items-start justify-between">
-                    <div className="flex-1">
+                    <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-3 mb-2">
                         <div className="w-10 h-10 bg-gray-100 dark:bg-gray-800 rounded-full flex items-center justify-center" aria-hidden="true">
                           {holding.asset.assetType === 'real_estate' && <Building2 className="h-5 w-5" />}
@@ -503,7 +516,7 @@ export default function OwnershipDashboard({
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-4">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 mt-4">
                         <div>
                           <p className="text-sm text-gray-600 dark:text-gray-400">Balance</p>
                           <p className="font-medium">
@@ -573,12 +586,12 @@ export default function OwnershipDashboard({
                     const errorMsg = claimError[addr];
                     return (
                       <div key={index}>
-                        <div className="flex justify-between items-center p-3 border dark:border-gray-700 rounded">
+                        <div className="flex flex-col gap-2 p-3 border dark:border-gray-700 rounded sm:flex-row sm:items-center sm:justify-between">
                           <div>
                             <p className="font-medium">{holding.asset.name}</p>
                             <p className="text-sm text-gray-600 dark:text-gray-300">{holding.asset.symbol}</p>
                           </div>
-                          <div className="text-right">
+                          <div className="text-left sm:text-right">
                             <p className="font-medium">
                               ${toSafeNumber(holding.dividends).toLocaleString()}
                             </p>
@@ -587,6 +600,7 @@ export default function OwnershipDashboard({
                               variant="outline"
                               disabled={isClaimInProgress}
                               onClick={() => handleClaimDividends(addr, 0)}
+                              className="mt-1 w-full sm:mt-0 sm:w-auto"
                             >
                               {isClaimInProgress ? (
                                 <>
@@ -625,9 +639,9 @@ export default function OwnershipDashboard({
             </CardHeader>
             <CardContent>
               <div className="space-y-6">
-                <div className="text-center p-6 bg-gray-50 rounded-lg">
+                <div className="text-center p-4 sm:p-6 bg-gray-50 rounded-lg">
                   <p className="text-sm text-gray-600 dark:text-gray-300 mb-2">Total Voting Power</p>
-                  <p className="text-3xl font-bold text-purple-600 dark:text-purple-400">
+                  <p className="text-2xl sm:text-3xl font-bold text-purple-600 dark:text-purple-400">
                     {totalVotingPower.toLocaleString()}
                   </p>
                   <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
@@ -645,7 +659,7 @@ export default function OwnershipDashboard({
                   >
                     <h4 className="font-medium">Lock Tokens for {selectedAsset.asset.name}</h4>
 
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
                       <div>
                         <label htmlFor="lock-amount" className="text-sm font-medium">Amount</label>
                         <input
@@ -677,7 +691,11 @@ export default function OwnershipDashboard({
                         />
                       </div>
                       <div className="flex items-end">
-                        <Button onClick={handleLockTokens} disabled={isLocking || !lockAmount || !lockPeriod}>
+                        <Button
+                          onClick={handleLockTokens}
+                          disabled={isLocking || !lockAmount || !lockPeriod}
+                          className="w-full sm:w-auto"
+                        >
                           {isLocking ? (
                             <>
                               <Loader2 className="h-4 w-4 mr-1 animate-spin" />
@@ -712,14 +730,14 @@ export default function OwnershipDashboard({
                     const errorMsg = unlockError[addr];
                     return (
                       <div key={index}>
-                        <div className="flex justify-between items-center p-3 border dark:border-gray-700 rounded">
+                        <div className="flex flex-col gap-2 p-3 border dark:border-gray-700 rounded sm:flex-row sm:items-center sm:justify-between">
                           <div>
                             <p className="font-medium">{holding.asset.name}</p>
                             <p className="text-sm text-gray-600">
                               Locked: {holding.balance.lockedAmount} | Voting: {holding.balance.votingPower}
                             </p>
                           </div>
-                          <div className="flex gap-2">
+                          <div className="flex gap-2 shrink-0">
                             {toSafeNumber(holding.balance.lockedAmount) > 0 && (
                               <Button
                                 size="sm"
