@@ -132,6 +132,7 @@ export default function OwnershipDashboard({
   const totalVotingPower = toSafeNumber(portfolio?.votingPower);
 
   const handleLockTokens = async () => {
+    if (isLocking) return;
     if (!selectedAsset || !lockAmount || !lockPeriod) return;
 
     // Inline validation
@@ -181,6 +182,7 @@ export default function OwnershipDashboard({
   };
 
   const handleUnlockTokens = async (assetAddress: string, amount: string) => {
+    if (isUnlocking === assetAddress) return;
     setIsUnlocking(assetAddress);
     setUnlockError((prev) => ({ ...prev, [assetAddress]: '' }));
     setIsNetworkError(false);
@@ -212,6 +214,7 @@ export default function OwnershipDashboard({
   };
 
   const handleClaimDividends = async (assetAddress: string, distributionId: number) => {
+    if (isClaiming === assetAddress) return;
     setIsClaiming(assetAddress);
     setClaimError((prev) => ({ ...prev, [assetAddress]: '' }));
     setIsNetworkError(false);
