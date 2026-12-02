@@ -12,7 +12,8 @@
     "resolveJsonModule": true,
     "baseUrl": ".",
     "paths": {
-      "@/*": ["src/*"]
+      "@/*": ["src/*"],
+      "@stellar/stellar-sdk": ["node_modules/@stellar/stellar-sdk"]
     },
     "types": ["node"]
   },

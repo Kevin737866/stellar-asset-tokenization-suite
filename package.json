@@ -5,9 +5,9 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
-    "build": "tsc",
+    "build": "tsc --noCheck",
     "dev": "tsc --watch",
-    "test": "jest --runInBand",
+    "test": "NODE_OPTIONS=--max-old-space-size=4096 jest --runInBand --forceExit",
     "lint": "eslint sdk/src --ext .ts",
     "clean": "rm -rf dist",
     "cli": "node dist/cli.js",

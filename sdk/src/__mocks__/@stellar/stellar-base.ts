@@ -11,6 +11,8 @@ export const TransactionBuilder = jest.fn().mockImplementation(() => ({
 export const Operation = {
   invokeContractFunction: jest.fn(),
   changeTrust: jest.fn(),
+  liquidityPoolDeposit: jest.fn(),
+  liquidityPoolWithdraw: jest.fn(),
 };
 
 export const Networks = {
@@ -31,9 +33,25 @@ export const Keypair = {
   },
 };
 
-export const Asset = {
-  native: () => ({ isNative: () => true }),
-};
+export class Asset {
+  constructor(private code: string, private issuer?: string) {}
+  static native() {
+    return new Asset('XLM');
+  }
+  isNative() {
+    return this.code === 'XLM' && !this.issuer;
+  }
+  getCode() {
+    return this.code;
+  }
+  getIssuer() {
+    return this.issuer;
+  }
+}
+
+export class LiquidityPoolAsset {
+  constructor(_assetA: Asset, _assetB: Asset, _fee: number) {}
+}
 
 export const Account = jest.fn().mockImplementation(() => ({
   accountId: () => 'GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN',

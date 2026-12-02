@@ -6,6 +6,7 @@ import {
   scValToNative,
   SorobanRpc,
   Contract,
+  ScInt,
 } from '@stellar/stellar-sdk';
 import { RWASDKConfig, TransactionOptions, Order, Trade, OrderBook } from './types';
 import { formatAmount, parseAmount } from './index';

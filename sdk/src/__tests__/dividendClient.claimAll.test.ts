@@ -13,8 +13,8 @@ describe('DividendClient.claimAllDividends', () => {
       sendTransaction: jest.fn()
     };
     client = new DividendClient({
-      stellar: { passphrase: 'Test SDF Network ; September 2015', rpcUrl: 'http://localhost' },
-      contractAddress: 'CABC...'
+      stellar: { passphrase: 'Test SDF Network ; September 2015', serverUrl: 'http://localhost' },
+      contracts: { dividendDistributor: 'CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ' }
     } as any);
     (client as any).contract = { call: mockContractCall };
     (client as any).server = mockServer;
@@ -26,7 +26,7 @@ describe('DividendClient.claimAllDividends', () => {
     (client as any).extractClaimedAmounts.mockReturnValue(['100', '200', '300']);
     mockServer.sendTransaction.mockResolvedValue({ status: 'SUCCESS', hash: 'tx1' });
 
-    const result = await client.claimAllDividends('GCLAIMER...' as any);
+    const result = await client.claimAllDividends('GABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVW' as any);
 
     expect(mockContractCall).toHaveBeenCalledWith('claim_all_dividends', expect.anything());
     expect(result.claimedAmounts).toEqual(['100', '200', '300']);
@@ -37,7 +37,7 @@ describe('DividendClient.claimAllDividends', () => {
     (client as any).extractClaimedAmounts.mockReturnValue(['150', '0', '0', '400']);
     mockServer.sendTransaction.mockResolvedValue({ status: 'SUCCESS', hash: 'tx2' });
 
-    const result = await client.claimAllDividends('GCLAIMER...' as any);
+    const result = await client.claimAllDividends('GABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVW' as any);
 
     expect(result.claimedAmounts).toEqual(['150', '0', '0', '400']);
     expect(result.claimedAmounts.filter((amount) => amount === '0')).toHaveLength(2);
@@ -47,7 +47,7 @@ describe('DividendClient.claimAllDividends', () => {
     (client as any).extractClaimedAmounts.mockReturnValue([]);
     mockServer.sendTransaction.mockResolvedValue({ status: 'SUCCESS', hash: 'tx3' });
 
-    const result = await client.claimAllDividends('GCLAIMER...' as any);
+    const result = await client.claimAllDividends('GABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVW' as any);
 
     expect(result.claimedAmounts).toEqual([]);
   });
@@ -55,6 +55,6 @@ describe('DividendClient.claimAllDividends', () => {
   it('throws when the transaction fails', async () => {
     mockServer.sendTransaction.mockResolvedValue({ status: 'ERROR', error: 'boom' });
 
-    await expect(client.claimAllDividends('GCLAIMER...' as any)).rejects.toThrow();
+    await expect(client.claimAllDividends('GABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVW' as any)).rejects.toThrow();
   });
 });
