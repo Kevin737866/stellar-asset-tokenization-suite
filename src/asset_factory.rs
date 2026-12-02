@@ -385,7 +385,16 @@ impl AssetFactory {
         }
 
         // Validate asset class symbol
-        let asset_class_str = format!("{:?}", config.asset_class);
+        let asset_class_str = match config.asset_class {
+            AssetClass::RealEstate => "RealEstate",
+            AssetClass::Commodity => "Commodity",
+            AssetClass::Invoice => "Invoice",
+            AssetClass::Security => "Security",
+            AssetClass::Art => "Art",
+            AssetClass::CarbonCredit => "CarbonCredit",
+            AssetClass::RenewableEnergy => "RenewableEnergy",
+            AssetClass::IntellectualProperty => "IntellectualProperty",
+        };
         if !is_valid_symbol(&asset_class_str) {
             panic_with_error!(&env, AssetFactoryError::InvalidParameters);
         }
