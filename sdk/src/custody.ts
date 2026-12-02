@@ -1,6 +1,4 @@
-import { TransactionBuilder, Networks, Operation, Asset, Keypair, Account, Address, nativeToScVal, xdr } from '@stellar/stellar-sdk';
-import type { HorizonApi } from '@stellar/stellar-sdk/lib/horizon/horizon_api';
-import { Server as HorizonServer } from '@stellar/stellar-sdk/lib/horizon/server';
+import { TransactionBuilder, Networks, Operation, Asset, Keypair, Account, Address, nativeToScVal, xdr, Horizon } from '@stellar/stellar-sdk';
 import axios from 'axios';
 import BigNumber from 'bignumber.js';
 import { RWASDKError, ContractError, VerificationFailedError, InsufficientBondError } from './errors';
@@ -130,7 +128,7 @@ export interface ProofData {
 }
 
 export class CustodyClient {
-    private server: HorizonServer;
+    private server: Horizon.Server;
     private contractId: string;
     private networkPassphrase: string;
     private logger: Logger;
@@ -142,7 +140,7 @@ export class CustodyClient {
     ) {
         validateNonEmptyString(contractId, 'contractId');
         validateServerUrl(serverUrl, 'serverUrl');
-        this.server = new HorizonServer(serverUrl);
+        this.server = new Horizon.Server(serverUrl);
         this.contractId = contractId;
         this.networkPassphrase = networkPassphrase;
         this.logger = createLogger('CustodyClient');
@@ -151,7 +149,7 @@ export class CustodyClient {
     async registerCustodian(
         signerKeypair: Keypair,
         profile: CustodianProfile
-    ): Promise<HorizonApi.SubmitTransactionResponse> {
+    ): Promise<Horizon.HorizonApi.SubmitTransactionResponse> {
         validateNonEmptyString(profile.name, 'name');
         validateNonEmptyString(profile.jurisdiction, 'jurisdiction');
         validateNonEmptyString(profile.licenseNumber, 'licenseNumber');
@@ -210,7 +208,7 @@ export class CustodyClient {
         assetId: string,
         proofData: ProofData,
         signatures: string[]
-    ): Promise<HorizonApi.SubmitTransactionResponse> {
+    ): Promise<Horizon.HorizonApi.SubmitTransactionResponse> {
         validateNonEmptyString(assetId, 'assetId');
         this.logger.info('Submitting attestation', { assetId, custodian: signerKeypair.publicKey() });
         const account = await this.server.loadAccount(signerKeypair.publicKey());
@@ -302,7 +300,7 @@ export class CustodyClient {
         reason: string,
         bondAmount: string,
         evidenceHash: string
-    ): Promise<HorizonApi.SubmitTransactionResponse> {
+    ): Promise<Horizon.HorizonApi.SubmitTransactionResponse> {
         validateNonEmptyString(reason, 'reason');
         validateAmount(bondAmount, 'bondAmount');
         this.logger.info('Initiating dispute', { attestationId, challenger: signerKeypair.publicKey(), reason });
@@ -346,7 +344,7 @@ export class CustodyClient {
         assetId: string,
         claimReason: string,
         evidenceHash: string
-    ): Promise<HorizonApi.SubmitTransactionResponse> {
+    ): Promise<Horizon.HorizonApi.SubmitTransactionResponse> {
         validateAddress(assetId, 'assetId');
         validateNonEmptyString(claimReason, 'claimReason');
         validateNonEmptyString(evidenceHash, 'evidenceHash');

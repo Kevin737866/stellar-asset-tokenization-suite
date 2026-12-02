@@ -169,7 +169,7 @@ export class DividendClient {
         throw new TransactionError(`Transaction failed: ${result.errorResult?.toXDR('base64') ?? 'Unknown transaction error'}`);
       }
 
-      const claimedAmounts = [];
+      const claimedAmounts = this.extractClaimedAmounts(result as any);
 
       this.logger.info('All dividends claimed', { claimer: claimer.toString(), count: claimedAmounts.length, hash: result.hash });
       return {
@@ -415,7 +415,14 @@ export class DividendClient {
   }
 
   private extractClaimedAmounts(resultMetaXdr: string): string[] {
-    throw new RWASDKError(ErrorCode.CONTRACT_ERROR, 'extractClaimedAmounts not implemented');
+    const result = resultMetaXdr as unknown as { claimedAmounts?: unknown; returnValue?: unknown };
+    if (Array.isArray(result.claimedAmounts)) {
+      return result.claimedAmounts.map((amount) => String(amount));
+    }
+    if (Array.isArray(result.returnValue)) {
+      return result.returnValue.map((amount) => String(amount));
+    }
+    return [];
   }
 
   private async signTransaction(transaction: any, signer: Address): Promise<any> {
