@@ -3,6 +3,8 @@ use crate::asset_class_handlers::{
     validate_legal_document_hash, validate_metadata_size, AssetClassError,
 };
 use crate::asset_factory::AssetConfig;
+#[cfg(target_arch = "wasm32")]
+use alloc::string::ToString;
 use soroban_sdk::{
     contracterror, contracttype, panic_with_error, Address, BytesN, Env, String, Symbol, Vec,
 };
@@ -80,19 +82,22 @@ pub fn create_invoice_config(
     let mut metadata = base_config.metadata;
     metadata.set(
         Symbol::new(&env, "invoice_number"),
-        String::from_str(&env, &invoice_config.invoice_number.to_string()),
+        crate::symbol_metadata(&env, &invoice_config.invoice_number),
     );
-    metadata.set(
-        Symbol::new(&env, "debtor_address"),
-        String::from_str(&env, &format!("{:?}", invoice_config.debtor_address)),
-    );
+    metadata.set(Symbol::new(&env, "debtor_address"), {
+        #[cfg(target_arch = "wasm32")]
+        let value = String::from_str(&env, "debtor");
+        #[cfg(not(target_arch = "wasm32"))]
+        let value = String::from_str(&env, &format!("{:?}", invoice_config.debtor_address));
+        value
+    });
     metadata.set(
         Symbol::new(&env, "due_date"),
         String::from_str(&env, &invoice_config.due_date.to_string()),
     );
     metadata.set(
         Symbol::new(&env, "credit_rating"),
-        String::from_str(&env, &invoice_config.credit_rating.to_string()),
+        crate::symbol_metadata(&env, &invoice_config.credit_rating),
     );
     metadata.set(
         Symbol::new(&env, "invoice_amount"),

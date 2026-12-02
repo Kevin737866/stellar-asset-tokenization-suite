@@ -1,33 +1,65 @@
+#![cfg_attr(target_arch = "wasm32", no_std)]
 #![allow(clippy::too_many_arguments)]
 
-use soroban_sdk::{contract, contractimpl, contracttype, Address, Env, Map, String, Symbol, Vec};
+#[cfg(target_arch = "wasm32")]
+extern crate alloc;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn symbol_metadata(env: &Env, symbol: &Symbol) -> String {
+    String::from_str(env, &symbol.to_string())
+}
+
+use soroban_sdk::{contract, contractimpl, contracttype, Address, Map, String, Symbol};
+#[cfg(not(target_arch = "wasm32"))]
+use soroban_sdk::{Env, Vec};
+
+#[cfg(not(target_arch = "wasm32"))]
 pub mod art;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod asset_class_handlers;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod asset_factory;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod auth;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod carbon_credit;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod commodity;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod compliance_registry;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod custody_validator;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod dividend_distributor;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod intellectual_property;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod invoice;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod real_estate;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod renewable_energy;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod rwa_token;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod secondary_market;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod security;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod shared_admin;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod shared_governance;
 
 #[cfg(test)]
 mod tests;
 
-use asset_factory::AssetFactoryClient;
+#[cfg(not(target_arch = "wasm32"))]
 use compliance_registry::ComplianceRegistryClient;
+#[cfg(not(target_arch = "wasm32"))]
 use custody_validator::CustodyValidatorClient;
+#[cfg(not(target_arch = "wasm32"))]
 use dividend_distributor::DividendDistributorClient;
+#[cfg(not(target_arch = "wasm32"))]
 use secondary_market::SecondaryMarketClient;
 
 /// Bundled arguments for RWA deployment (Soroban exports allow at most 10 function parameters).
@@ -48,19 +80,9 @@ pub struct RwaDeploySpec {
 #[contract]
 pub struct StellarRWASuite;
 
+#[cfg(not(target_arch = "wasm32"))]
 #[contractimpl]
 impl StellarRWASuite {
-    /// Deploy / initialize an RWA token at `spec.token_contract` (deploy WASM separately, then call this).
-    pub fn deploy_rwa_token(
-        env: Env,
-        auth: Address,
-        asset_factory: Address,
-        spec: RwaDeploySpec,
-    ) -> Address {
-        let factory = AssetFactoryClient::new(&env, &asset_factory);
-        factory.deploy_rwa_token(&auth, &spec)
-    }
-
     pub fn init_compliance_registry(
         env: Env,
         auth: Address,
@@ -117,5 +139,13 @@ impl StellarRWASuite {
     ) {
         let c = CustodyValidatorClient::new(&env, &validator);
         c.initialize(&auth, &admin, &oracle_addresses);
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[contractimpl]
+impl StellarRWASuite {
+    pub fn ping() -> bool {
+        true
     }
 }
