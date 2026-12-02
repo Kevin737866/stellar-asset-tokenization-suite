@@ -395,10 +395,10 @@ impl AssetFactory {
             AssetClass::RenewableEnergy => "RenewableEnergy",
             AssetClass::IntellectualProperty => "IntellectualProperty",
         };
-        if !is_valid_symbol(&asset_class_str) {
+        if !is_valid_symbol(asset_class_str) {
             panic_with_error!(&env, AssetFactoryError::InvalidParameters);
         }
-        let asset_type_sym = Symbol::new(&env, &asset_class_str);
+        let asset_type_sym = Symbol::new(&env, asset_class_str);
 
         // Deploy token with deterministic address using salt
         let salt = env.crypto().sha256(&config.symbol.clone().to_xdr(&env));
