@@ -1,13 +1,10 @@
 #![cfg(test)]
 
-use soroban_sdk::{
-    testutils::{Address as _, Ledger as _},
-    Address, Env, Map, String, Symbol, Vec,
-};
+use soroban_sdk::{testutils::Address as _, Address, Env, Map, String, Symbol, Vec};
 
 use crate::{
     compliance_registry::{ComplianceRegistry, ComplianceRegistryClient, KYCStatus},
-    rwa_token::{RWAToken, RWATokenClient, RWATokenError, VestingType},
+    rwa_token::{RWAToken, RWATokenClient},
 };
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -26,12 +23,12 @@ fn setup() -> TestEnv {
     let admin = Address::generate(&env);
 
     // Deploy compliance registry
-    let compliance_id = env.register_contract(None, ComplianceRegistry);
+    let compliance_id = env.register(ComplianceRegistry, ());
     let compliance = ComplianceRegistryClient::new(&env, &compliance_id);
     compliance.initialize(&admin, &admin, &false, &false); // kyc_required = false for simplicity
 
     // Deploy RWA token
-    let token_id = env.register_contract(None, RWAToken);
+    let token_id = env.register(RWAToken, ());
     let token = RWATokenClient::new(&env, &token_id);
     token.initialize(
         &admin,
@@ -99,10 +96,10 @@ fn initialize_with_zero_supply_panics() {
     let env = Env::default();
     env.mock_all_auths();
     let admin = Address::generate(&env);
-    let compliance_id = env.register_contract(None, ComplianceRegistry);
+    let compliance_id = env.register(ComplianceRegistry, ());
     let compliance = ComplianceRegistryClient::new(&env, &compliance_id);
     compliance.initialize(&admin, &admin, &false, &false);
-    let token_id = env.register_contract(None, RWAToken);
+    let token_id = env.register(RWAToken, ());
     let token = RWATokenClient::new(&env, &token_id);
     token.initialize(
         &admin,
@@ -482,10 +479,10 @@ fn initialize_with_invalid_decimals_panics() {
     let env = Env::default();
     env.mock_all_auths();
     let admin = Address::generate(&env);
-    let compliance_id = env.register_contract(None, ComplianceRegistry);
+    let compliance_id = env.register(ComplianceRegistry, ());
     let compliance = ComplianceRegistryClient::new(&env, &compliance_id);
     compliance.initialize(&admin, &admin, &false, &false);
-    let token_id = env.register_contract(None, RWAToken);
+    let token_id = env.register(RWAToken, ());
     let token = RWATokenClient::new(&env, &token_id);
     token.initialize(
         &admin,
@@ -506,10 +503,10 @@ fn initialize_with_negative_supply_panics() {
     let env = Env::default();
     env.mock_all_auths();
     let admin = Address::generate(&env);
-    let compliance_id = env.register_contract(None, ComplianceRegistry);
+    let compliance_id = env.register(ComplianceRegistry, ());
     let compliance = ComplianceRegistryClient::new(&env, &compliance_id);
     compliance.initialize(&admin, &admin, &false, &false);
-    let token_id = env.register_contract(None, RWAToken);
+    let token_id = env.register(RWAToken, ());
     let token = RWATokenClient::new(&env, &token_id);
     token.initialize(
         &admin,
@@ -714,7 +711,7 @@ fn get_token_info_returns_correct_metadata() {
 fn get_token_info_before_initialization_panics() {
     let env = Env::default();
     env.mock_all_auths();
-    let token_id = env.register_contract(None, RWAToken);
+    let token_id = env.register(RWAToken, ());
     let token = RWATokenClient::new(&env, &token_id);
     token.get_token_info();
 }
@@ -807,7 +804,7 @@ fn transfer_succeeds_with_valid_kyc() {
     let user = Address::generate(&env);
 
     // Deploy compliance registry with KYC required
-    let compliance_id = env.register_contract(None, ComplianceRegistry);
+    let compliance_id = env.register(ComplianceRegistry, ());
     let compliance = ComplianceRegistryClient::new(&env, &compliance_id);
     compliance.initialize(&admin, &admin, &true, &false);
 
@@ -827,7 +824,7 @@ fn transfer_succeeds_with_valid_kyc() {
     compliance.update_kyc_status(&admin, &admin, &kyc_status);
 
     // Deploy token
-    let token_id = env.register_contract(None, RWAToken);
+    let token_id = env.register(RWAToken, ());
     let token = RWATokenClient::new(&env, &token_id);
     token.initialize(
         &admin,
@@ -858,12 +855,12 @@ fn transfer_fails_without_kyc_when_required() {
     let user = Address::generate(&env);
 
     // Deploy compliance registry with KYC required
-    let compliance_id = env.register_contract(None, ComplianceRegistry);
+    let compliance_id = env.register(ComplianceRegistry, ());
     let compliance = ComplianceRegistryClient::new(&env, &compliance_id);
     compliance.initialize(&admin, &admin, &true, &false);
 
     // Deploy token
-    let token_id = env.register_contract(None, RWAToken);
+    let token_id = env.register(RWAToken, ());
     let token = RWATokenClient::new(&env, &token_id);
     token.initialize(
         &admin,
@@ -1086,7 +1083,7 @@ fn initialize_with_metadata_succeeds() {
     env.mock_all_auths();
 
     let admin = Address::generate(&env);
-    let compliance_id = env.register_contract(None, ComplianceRegistry);
+    let compliance_id = env.register(ComplianceRegistry, ());
     let compliance = ComplianceRegistryClient::new(&env, &compliance_id);
     compliance.initialize(&admin, &admin, &false, &false);
 
@@ -1100,7 +1097,7 @@ fn initialize_with_metadata_succeeds() {
         String::from_str(&env, "Test Inc"),
     );
 
-    let token_id = env.register_contract(None, RWAToken);
+    let token_id = env.register(RWAToken, ());
     let token = RWATokenClient::new(&env, &token_id);
     token.initialize(
         &admin,

@@ -26,11 +26,11 @@ fn token_fixture() -> TokenFixture {
     env.mock_all_auths();
 
     let admin = Address::generate(&env);
-    let compliance_id = env.register_contract(None, ComplianceRegistry);
+    let compliance_id = env.register(ComplianceRegistry, ());
     let compliance = ComplianceRegistryClient::new(&env, &compliance_id);
     compliance.initialize(&admin, &admin, &false, &false);
 
-    let token_id = env.register_contract(None, RWAToken);
+    let token_id = env.register(RWAToken, ());
     let token = RWATokenClient::new(&env, &token_id);
     token.initialize(
         &admin,
@@ -263,7 +263,7 @@ fn factory_fixture() -> (Env, Address, Address, AssetFactoryClient<'static>) {
     let env = Env::default();
     env.mock_all_auths();
     let admin = Address::generate(&env);
-    let factory_id = env.register_contract(None, AssetFactory);
+    let factory_id = env.register(AssetFactory, ());
     let client = AssetFactoryClient::new(&env, &factory_id);
     client.initialize(&admin, &admin);
     let client: AssetFactoryClient<'static> = unsafe { core::mem::transmute(client) };

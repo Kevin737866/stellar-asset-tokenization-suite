@@ -1,5 +1,7 @@
 use crate::auth::AuthError;
-use soroban_sdk::{contracterror, contracttype, panic_with_error, Address, Env, IntoVal, Symbol, Vec};
+use soroban_sdk::{
+    contracterror, contracttype, panic_with_error, Address, Env, IntoVal, Symbol, Vec,
+};
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -124,7 +126,7 @@ pub fn calculate_voting_power(balance: i128, model: VotingModel) -> i128 {
     }
 }
 
-fn get_category_review_period(env: &Env, category: &ProposalCategory) -> u64 {
+fn get_category_review_period(_env: &Env, category: &ProposalCategory) -> u64 {
     match category {
         ProposalCategory::General => 86400,
         ProposalCategory::ParameterChange => 172800,
@@ -143,7 +145,7 @@ fn read_quorum_config(env: &Env) -> QuorumConfig {
 
 fn quorum_bps(env: &Env, votes_cast: u32) -> u32 {
     let owners = read_owners(env);
-    if owners.len() == 0 {
+    if owners.is_empty() {
         return 0;
     }
     (votes_cast * 10000) / owners.len()
@@ -299,10 +301,16 @@ pub fn update_council(
     let council_key = Symbol::new(env, "gov_council");
     let threshold_key = Symbol::new(env, "gov_council_threshold");
     env.storage().instance().set(&council_key, &council);
-    env.storage().instance().set(&threshold_key, &veto_threshold);
+    env.storage()
+        .instance()
+        .set(&threshold_key, &veto_threshold);
 
     env.events().publish(
-        (Symbol::new(env, "council_updated"), council.len(), veto_threshold),
+        (
+            Symbol::new(env, "council_updated"),
+            council.len(),
+            veto_threshold,
+        ),
         (),
     );
 }
@@ -552,20 +560,22 @@ pub fn veto_proposal(env: Env, council_member: Address, proposal_id: u64) -> u32
     if proposal.vetoed {
         panic_with_error!(&env, GovernanceError::AlreadyVetoed);
     }
-    if proposal.veto_votes.iter().any(|v| v.clone() == council_member) {
+    if proposal
+        .veto_votes
+        .iter()
+        .any(|v| v.clone() == council_member)
+    {
         panic_with_error!(&env, GovernanceError::AlreadyVetoed);
     }
 
     proposal.veto_votes.push_back(council_member);
-    let votes = proposal.veto_votes.len() as u32;
+    let votes = proposal.veto_votes.len();
 
     let threshold = read_council_threshold(&env);
     if votes >= threshold {
         proposal.vetoed = true;
-        env.events().publish(
-            (Symbol::new(&env, "proposal_vetoed"), proposal_id),
-            (),
-        );
+        env.events()
+            .publish((Symbol::new(&env, "proposal_vetoed"), proposal_id), ());
     }
 
     proposals.set(proposal_id, proposal);
@@ -820,9 +830,15 @@ pub fn delegate_votes(env: Env, owner: Address, delegate: Address, own_voting_po
     );
 
     env.storage().instance().set(&delegations_key, &delegations);
-    env.storage().instance().set(&delegated_power_key, &delegated_power);
-    env.storage().instance().set(&delegated_count_key, &delegated_count);
-    env.storage().instance().set(&delegated_amounts_key, &delegated_amounts);
+    env.storage()
+        .instance()
+        .set(&delegated_power_key, &delegated_power);
+    env.storage()
+        .instance()
+        .set(&delegated_count_key, &delegated_count);
+    env.storage()
+        .instance()
+        .set(&delegated_amounts_key, &delegated_amounts);
 
     env.events().publish(
         (Symbol::new(&env, "votes_delegated"), owner),
@@ -884,9 +900,15 @@ pub fn undelegate_votes(env: Env, owner: Address) {
     }
 
     env.storage().instance().set(&delegations_key, &delegations);
-    env.storage().instance().set(&delegated_power_key, &delegated_power);
-    env.storage().instance().set(&delegated_count_key, &delegated_count);
-    env.storage().instance().set(&delegated_amounts_key, &delegated_amounts);
+    env.storage()
+        .instance()
+        .set(&delegated_power_key, &delegated_power);
+    env.storage()
+        .instance()
+        .set(&delegated_count_key, &delegated_count);
+    env.storage()
+        .instance()
+        .set(&delegated_amounts_key, &delegated_amounts);
 
     env.events().publish(
         (Symbol::new(&env, "votes_undelegated"), owner),
@@ -941,8 +963,6 @@ pub fn get_effective_voting_power(env: &Env, address: &Address, own_voting_power
         own_voting_power + received
     }
 }
-
-
 
 pub fn get_proposal_vote_power(
     env: &Env,

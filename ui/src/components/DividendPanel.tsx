@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -58,7 +58,6 @@ interface DividendPanelProps {
 const CURRENCIES = ['USDC', 'XLM', 'EURC', 'BTC', 'ETH'];
 
 export default function DividendPanel({
-  userAddress,
   distributions,
   claimHistory,
   yieldSummary,
@@ -127,8 +126,8 @@ export default function DividendPanel({
       setClaimSuccess(`Successfully claimed ${result.amount}!`);
       // Clear success message after 5 seconds
       setTimeout(() => setClaimSuccess(null), 5000);
-    } catch (err: any) {
-      setClaimError(err.message || 'Failed to claim dividend');
+    } catch (err: unknown) {
+      setClaimError(err instanceof Error ? err.message : 'Failed to claim dividend');
       setTimeout(() => setClaimError(null), 5000);
     } finally {
       setClaimLoading(prev => ({ ...prev, [distributionId]: false }));
@@ -148,8 +147,8 @@ export default function DividendPanel({
       const result = await onClaimAll();
       setClaimSuccess(`Successfully claimed ${result.amounts.length} distributions!`);
       setTimeout(() => setClaimSuccess(null), 5000);
-    } catch (err: any) {
-      setClaimError(err.message || 'Failed to claim dividends');
+    } catch (err: unknown) {
+      setClaimError(err instanceof Error ? err.message : 'Failed to claim dividends');
       setTimeout(() => setClaimError(null), 5000);
     }
   };
@@ -173,8 +172,8 @@ export default function DividendPanel({
         deadlineDays: '30',
       });
       setShowCreateForm(false);
-    } catch (err: any) {
-      setClaimError(err.message || 'Failed to create distribution');
+    } catch (err: unknown) {
+      setClaimError(err instanceof Error ? err.message : 'Failed to create distribution');
     }
   };
 

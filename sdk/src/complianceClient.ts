@@ -14,7 +14,7 @@ import {
   Contract,
   xdr,
   ScInt
-} from 'stellar-sdk';
+} from '@stellar/stellar-sdk';
 import { ComplianceReportType } from './types';
 import type {
   KYCStatus,
@@ -89,7 +89,7 @@ export class ComplianceClient {
     this.logger.info('Initializing compliance registry', { admin: admin.toString(), kycRequired, transferRestrictions });
     try {
       const account = await this.server.getAccount(deployer.toString());
-      
+
       const call = this.contract.call(
         'initialize',
         new Address(admin),
@@ -130,9 +130,9 @@ export class ComplianceClient {
     this.logger.info('Updating KYC status', { user: user.toString() });
     try {
       const account = await this.server.getAccount(admin.toString());
-      
+
       const kycStatusScVal = this.convertKYCStatusToScVal(kycStatus);
-      
+
       const call = this.contract.call(
         'update_kyc_status',
         new Address(user),
@@ -184,7 +184,7 @@ export class ComplianceClient {
     this.logger.info('Adding address to blacklist', { address: address.toString(), reason });
     try {
       const account = await this.server.getAccount(admin.toString());
-      
+
       const call = this.contract.call(
         'add_to_blacklist',
         new Address(address),
@@ -223,7 +223,7 @@ export class ComplianceClient {
     this.logger.info('Removing address from blacklist', { address: address.toString() });
     try {
       const account = await this.server.getAccount(admin.toString());
-      
+
       const call = this.contract.call('remove_from_blacklist', new Address(address));
 
       const transaction = new TransactionBuilder(account, {
@@ -258,7 +258,7 @@ export class ComplianceClient {
     this.logger.info('Adding address to whitelist', { address: address.toString() });
     try {
       const account = await this.server.getAccount(admin.toString());
-      
+
       const call = this.contract.call('add_to_whitelist', new Address(address));
 
       const transaction = new TransactionBuilder(account, {
@@ -293,7 +293,7 @@ export class ComplianceClient {
     this.logger.info('Removing address from whitelist', { address: address.toString() });
     try {
       const account = await this.server.getAccount(admin.toString());
-      
+
       const call = this.contract.call('remove_from_whitelist', new Address(address));
 
       const transaction = new TransactionBuilder(account, {
@@ -334,7 +334,7 @@ export class ComplianceClient {
         new Address(to),
         new ScInt(amount, xdr.ScValType.ScvI128)
       );
-      
+
       const compliant = typeof result.result === 'boolean' ? result.result : false;
       this.logger.info('Compliance check result', { from: from.toString(), to: to.toString(), compliant });
       return compliant;
@@ -354,7 +354,7 @@ export class ComplianceClient {
         new Address(user),
         new ScInt(amount, xdr.ScValType.ScvI128)
       );
-      
+
       return typeof result.result === 'boolean' ? result.result : false;
     } catch (error) {
       throw this.handleError(error);
@@ -375,9 +375,9 @@ export class ComplianceClient {
     this.logger.info('Setting transfer limits', { user: user.toString() });
     try {
       const account = await this.server.getAccount(admin.toString());
-      
+
       const limitsScVal = this.convertTransferLimitsToScVal(limits);
-      
+
       const call = this.contract.call(
         'set_transfer_limits',
         new Address(user),
@@ -427,9 +427,9 @@ export class ComplianceClient {
     this.logger.info('Updating compliance rule', { ruleId: rule.ruleId });
     try {
       const account = await this.server.getAccount(admin.toString());
-      
+
       const ruleScVal = this.convertComplianceRuleToScVal(rule);
-      
+
       const call = this.contract.call('update_compliance_rule', ruleScVal);
 
       const transaction = new TransactionBuilder(account, {
@@ -509,7 +509,7 @@ export class ComplianceClient {
     this.logger.info('Batch updating KYC status', { count: updates.length });
     try {
       const account = await this.server.getAccount(admin.toString());
-      
+
       let transaction = new TransactionBuilder(account, {
         fee: txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE,
         networkPassphrase: this.config.stellar.passphrase

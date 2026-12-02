@@ -36,6 +36,10 @@ pub enum RWATokenError {
     AlreadyAtLatestVersion = 16,
     TokenPaused = 17,
     InvalidBatch = 18,
+    MetadataLimitExceeded = 19,
+    MetadataKeyImmutable = 20,
+    MetadataValueTooLong = 21,
+    InsufficientAllowance = 22,
 }
 
 #[contracttype]
@@ -151,7 +155,7 @@ impl RWAToken {
         let token_info = TokenInfo {
             name: name.clone(),
             symbol: symbol.clone(),
-            total_supply,
+            total_supply: 0,
             decimals,
             asset_type: asset_type.clone(),
             metadata,
@@ -302,8 +306,7 @@ impl RWAToken {
                 // performed in u128 and saturates to avoid overflow for very
                 // large token amounts.
                 let vested = amount
-                    .checked_mul(elapsed)
-                    .unwrap_or(u128::MAX)
+                    .saturating_mul(elapsed)
                     .checked_div(duration)
                     .unwrap_or(0)
                     .min(amount);
@@ -428,9 +431,12 @@ impl RWAToken {
             .storage()
             .instance()
             .get(&Symbol::new(&env, "token_info"))
-            .unwrap_or_else(|| { panic_with_error!(&env, RWATokenError::TokenInfoNotFound); });
+            .unwrap_or_else(|| {
+                panic_with_error!(&env, RWATokenError::TokenInfoNotFound);
+            });
 
-        token_info.total_supply = token_info.total_supply
+        token_info.total_supply = token_info
+            .total_supply
             .checked_sub(amount)
             .unwrap_or_else(|| panic_with_error!(&env, RWATokenError::Underflow));
         env.storage()
@@ -530,7 +536,9 @@ impl RWAToken {
             .storage()
             .instance()
             .get(&Symbol::new(&env, "token_info"))
-            .unwrap_or_else(|| { panic_with_error!(&env, RWATokenError::TokenInfoNotFound); });
+            .unwrap_or_else(|| {
+                panic_with_error!(&env, RWATokenError::TokenInfoNotFound);
+            });
 
         if token_info.is_paused || token_info.is_frozen {
             panic_with_error!(&env, RWATokenError::TransferPaused);
@@ -543,10 +551,12 @@ impl RWAToken {
             panic_with_error!(&env, RWATokenError::InsufficientBalance);
         }
 
-        from_balance.amount = from_balance.amount
+        from_balance.amount = from_balance
+            .amount
             .checked_sub(amount)
             .unwrap_or_else(|| panic_with_error!(&env, RWATokenError::Underflow));
-        to_balance.amount = to_balance.amount
+        to_balance.amount = to_balance
+            .amount
             .checked_add(amount)
             .unwrap_or_else(|| panic_with_error!(&env, RWATokenError::Overflow));
 
@@ -561,13 +571,6 @@ impl RWAToken {
             (Symbol::new(&env, "forced_transfer"), from.clone()),
             (admin, to, amount, reason, env.ledger().timestamp()),
         );
-    }
-
-    pub fn get_token_info(env: Env) -> TokenInfo {
-        env.storage()
-            .instance()
-            .get(&allowances_key(env))
-            .unwrap_or_else(|| Map::new(env))
     }
 
     fn write_allowance(env: &Env, owner: &Address, spender: &Address, amount: i128) {
@@ -599,6 +602,13 @@ impl RWAToken {
         env.storage()
             .instance()
             .set(&allowances_key(env), &allowances);
+    }
+
+    fn read_allowances(env: &Env) -> Map<(Address, Address), i128> {
+        env.storage()
+            .instance()
+            .get(&allowances_key(env))
+            .unwrap_or_else(|| Map::new(env))
     }
 
     /// Grants `spender` the right to transfer up to `amount` of `owner`'s
@@ -682,6 +692,12 @@ impl RWAToken {
         balance.amount.saturating_sub(balance.locked_amount)
     }
 
+    pub fn get_lock_slots(env: Env, address: Address) -> Vec<LockSlot> {
+        Self::read_locks(&env)
+            .get(address)
+            .unwrap_or_else(|| Vec::new(&env))
+    }
+
     /// Records a balance change in the holder registry.
     ///
     /// Issue #109 — the contract keeps one balance per address in instance
@@ -692,11 +708,8 @@ impl RWAToken {
     /// registry only ever holds non-zero holders.
     fn adjust_holders(env: &Env, address: &Address, amount: i128) {
         let key = Symbol::new(env, "holders");
-        let mut holders: Map<Address, i128> = env
-            .storage()
-            .instance()
-            .get(&key)
-            .unwrap_or(Map::new(env));
+        let mut holders: Map<Address, i128> =
+            env.storage().instance().get(&key).unwrap_or(Map::new(env));
 
         let updated = holders.get(address.clone()).unwrap_or(0) + amount;
         if updated > 0 {
@@ -809,7 +822,7 @@ impl RWAToken {
             amount,
             until,
             created_at: now,
-            vesting_type: vesting_type.clone(),
+            vesting_type,
         });
         locks.set(owner.clone(), slots);
         env.storage().instance().set(&locks_key(&env), &locks);
@@ -886,8 +899,7 @@ impl RWAToken {
                     slot.amount = if remaining_duration == 0 || duration == 0 {
                         new_locked as i128
                     } else {
-                        (new_locked.checked_mul(duration).unwrap_or(u128::MAX) / remaining_duration)
-                            as i128
+                        (new_locked.saturating_mul(duration) / remaining_duration) as i128
                     };
                     if slot.amount > currently_locked {
                         slot.amount = currently_locked - take;
@@ -1082,7 +1094,7 @@ impl RWAToken {
     }
 
     pub fn calculate_voting_power(
-        env: Env,
+        _env: Env,
         balance: i128,
         model: crate::shared_governance::VotingModel,
     ) -> i128 {
@@ -1105,13 +1117,6 @@ impl RWAToken {
         registry.check_compliance(&from, &to, &amount)
     }
 
-    fn check_outbound_compliance(env: Env, from: Address, amount: i128) -> bool {
-        let token_info = Self::read_token_info(&env);
-
-        let registry = ComplianceRegistryClient::new(&env, &token_info.compliance_registry);
-        registry.check_outbound_participant(&from, &amount)
-    }
-
     /// Transfers to several recipients in a single call.
     ///
     /// `recipients` and `amounts` must have the same length and the batch is
@@ -1119,12 +1124,7 @@ impl RWAToken {
     /// checked *before* any balance moves, so a single non-compliant recipient
     /// reverts the whole batch instead of leaving a partial distribution
     /// behind. One `batch_transfer` event is emitted for the whole batch.
-    pub fn batch_transfer(
-        env: Env,
-        from: Address,
-        recipients: Vec<Address>,
-        amounts: Vec<i128>,
-    ) {
+    pub fn batch_transfer(env: Env, from: Address, recipients: Vec<Address>, amounts: Vec<i128>) {
         if recipients.len() != amounts.len() || recipients.is_empty() {
             panic_with_error!(&env, RWATokenError::InvalidBatch);
         }
@@ -1141,7 +1141,9 @@ impl RWAToken {
             .storage()
             .instance()
             .get(&Symbol::new(&env, "token_info"))
-            .unwrap_or_else(|| { panic_with_error!(&env, RWATokenError::TokenInfoNotFound); });
+            .unwrap_or_else(|| {
+                panic_with_error!(&env, RWATokenError::TokenInfoNotFound);
+            });
 
         if token_info.is_paused || token_info.is_frozen {
             panic_with_error!(&env, RWATokenError::TransferPaused);
@@ -1170,14 +1172,16 @@ impl RWAToken {
         let mut from_balance = Self::get_balance(env.clone(), from.clone());
 
         // Only spendable (unlocked) tokens may be transferred
-        let spendable = from_balance.amount
+        let spendable = from_balance
+            .amount
             .checked_sub(from_balance.locked_amount)
             .unwrap_or(0);
         if spendable < total {
             panic_with_error!(&env, RWATokenError::InsufficientBalance);
         }
 
-        from_balance.amount = from_balance.amount
+        from_balance.amount = from_balance
+            .amount
             .checked_sub(total)
             .unwrap_or_else(|| panic_with_error!(&env, RWATokenError::Underflow));
         env.storage().instance().set(&from, &from_balance);
@@ -1187,7 +1191,8 @@ impl RWAToken {
             let amount = amounts.get(i).unwrap();
 
             let mut to_balance = Self::get_balance(env.clone(), to.clone());
-            to_balance.amount = to_balance.amount
+            to_balance.amount = to_balance
+                .amount
                 .checked_add(amount)
                 .unwrap_or_else(|| panic_with_error!(&env, RWATokenError::Overflow));
             env.storage().instance().set(&to, &to_balance);

@@ -20,7 +20,7 @@ fn setup() -> (Env, Address, Address, CustodyValidatorClient<'static>) {
     let admin = Address::generate(&env);
     let oracle = Address::generate(&env);
 
-    let contract_id = env.register_contract(None, CustodyValidator);
+    let contract_id = env.register(CustodyValidator, ());
     let client = CustodyValidatorClient::new(&env, &contract_id);
     client.initialize(&admin, &admin, &Vec::from_array(&env, [oracle.clone()]));
 
@@ -150,7 +150,7 @@ fn update_verification_types_enables_new_type() {
     let updated = client.get_custodian_info(&custodian);
     assert!(updated
         .verification_types
-        .contains(&Symbol::new(&env, "commodities")));
+        .contains(Symbol::new(&env, "commodities")));
 
     let asset = Address::generate(&env);
     let attestation = make_attestation(
@@ -241,9 +241,7 @@ fn audit_records_attestation_and_invalidation_with_time_filter() {
 
     let at_submission = client.get_audit_trail(&asset, &0u64, &0u64);
     assert_eq!(at_submission.len(), 1);
-    assert!(
-        at_submission.get(0).unwrap().event_type == Symbol::new(&env, "attestation_submitted")
-    );
+    assert!(at_submission.get(0).unwrap().event_type == Symbol::new(&env, "attestation_submitted"));
 
     env.ledger().set_timestamp(1_000);
     client.invalidate_attestation(&admin, &id);
@@ -513,7 +511,8 @@ fn pagination_within_bounds() {
 
     for _ in 0..3 {
         let asset = Address::generate(&env);
-        let attestation = make_attestation(&env, &asset, &custodian, &verification_type, 86400 * 30);
+        let attestation =
+            make_attestation(&env, &asset, &custodian, &verification_type, 86400 * 30);
         client.submit_attestation(&attestation);
     }
 
@@ -537,7 +536,8 @@ fn pagination_continuation_cursor() {
 
     for _ in 0..5 {
         let asset = Address::generate(&env);
-        let attestation = make_attestation(&env, &asset, &custodian, &verification_type, 86400 * 30);
+        let attestation =
+            make_attestation(&env, &asset, &custodian, &verification_type, 86400 * 30);
         client.submit_attestation(&attestation);
     }
 
@@ -569,7 +569,8 @@ fn pagination_limit_capped_at_max_iterations() {
 
     for _ in 0..3 {
         let asset = Address::generate(&env);
-        let attestation = make_attestation(&env, &asset, &custodian, &verification_type, 86400 * 30);
+        let attestation =
+            make_attestation(&env, &asset, &custodian, &verification_type, 86400 * 30);
         client.submit_attestation(&attestation);
     }
 
@@ -593,7 +594,8 @@ fn pagination_at_boundary_returns_continuation_cursor() {
 
     for _ in 0..(MAX_ITERATIONS + 5) {
         let asset = Address::generate(&env);
-        let attestation = make_attestation(&env, &asset, &custodian, &verification_type, 86400 * 30);
+        let attestation =
+            make_attestation(&env, &asset, &custodian, &verification_type, 86400 * 30);
         client.submit_attestation(&attestation);
     }
 
@@ -668,11 +670,7 @@ fn setup_satellite_asset(
         custodian,
         Vec::from_array(env, [Symbol::new(env, "real_estate")]),
     );
-    client.register_satellite_provider(
-        admin,
-        provider,
-        &Symbol::new(env, "OrbitalImaging"),
-    );
+    client.register_satellite_provider(admin, provider, &Symbol::new(env, "OrbitalImaging"));
 
     let asset = Address::generate(env);
     client.register_asset_coordinates(admin, &asset, &asset_coordinates());
@@ -688,7 +686,12 @@ fn satellite_proof_accepted_for_registered_provider() {
 
     assert!(client.is_satellite_provider_registered(&provider));
 
-    let proof = satellite_proof(&env, &provider, asset_coordinates(), env.ledger().timestamp());
+    let proof = satellite_proof(
+        &env,
+        &provider,
+        asset_coordinates(),
+        env.ledger().timestamp(),
+    );
     let id = client.submit_satellite_proof(&custodian, &asset, &proof);
 
     assert_eq!(id, 1);
@@ -714,7 +717,12 @@ fn satellite_proof_from_unregistered_provider_rejected() {
     let asset = Address::generate(&env);
     client.register_asset_coordinates(&admin, &asset, &asset_coordinates());
 
-    let proof = satellite_proof(&env, &provider, asset_coordinates(), env.ledger().timestamp());
+    let proof = satellite_proof(
+        &env,
+        &provider,
+        asset_coordinates(),
+        env.ledger().timestamp(),
+    );
     client.submit_satellite_proof(&custodian, &asset, &proof);
 }
 
@@ -729,7 +737,12 @@ fn satellite_proof_from_deregistered_provider_rejected() {
     client.deregister_satellite_provider(&admin, &provider);
     assert!(!client.is_satellite_provider_registered(&provider));
 
-    let proof = satellite_proof(&env, &provider, asset_coordinates(), env.ledger().timestamp());
+    let proof = satellite_proof(
+        &env,
+        &provider,
+        asset_coordinates(),
+        env.ledger().timestamp(),
+    );
     client.submit_satellite_proof(&custodian, &asset, &proof);
 }
 
