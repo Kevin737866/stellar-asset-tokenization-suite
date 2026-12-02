@@ -105,8 +105,8 @@ fn top_holders_are_ordered_by_balance_descending() {
 
     let top = t.token.get_top_holders(&10u32);
     assert_eq!(top.len(), 3);
-    // The admin holds 1_000_100, Bob 300, Alice 100.
-    assert_eq!(top.get(0).unwrap().amount, 1_000_100);
+    // The admin holds the initial supply; Bob and Alice hold the minted amounts.
+    assert_eq!(top.get(0).unwrap().amount, 1_000_000);
     assert_eq!(top.get(1).unwrap().amount, 300);
     assert_eq!(top.get(2).unwrap().amount, 100);
     assert_eq!(top.get(1).unwrap().address, bob);
@@ -124,7 +124,7 @@ fn top_holders_respect_the_limit() {
 
     let top = t.token.get_top_holders(&2u32);
     assert_eq!(top.len(), 2);
-    assert_eq!(top.get(0).unwrap().amount, 1_000_100);
+    assert_eq!(top.get(0).unwrap().amount, 1_000_000);
     assert_eq!(top.get(1).unwrap().amount, 300);
 }
 

@@ -38,8 +38,8 @@ fn setup() -> TestEnv {
     let currency_id = env.register_stellar_asset_contract_v2(admin.clone());
     let currency_token = TokenClient::new(&env, &currency_id.address());
     let currency_admin = StellarAssetClient::new(&env, &currency_id.address());
-    // Mint 10_000 currency tokens to admin for distributions
-    currency_admin.mint(&admin, &10_000i128);
+    // Fund the admin for regular and boosted distributions.
+    currency_admin.mint(&admin, &100_000i128);
 
     let currency_symbol = Symbol::new(&env, "USDC");
 
@@ -69,6 +69,9 @@ fn setup() -> TestEnv {
     let mut currencies = Vec::new(&env);
     currencies.push_back(currency_symbol.clone());
     distributor.initialize(&admin, &admin, &currencies);
+    // Keep an extra reserve so boosted claims can pay more than the base
+    // distribution amount without changing the distribution's accounting.
+    currency_admin.mint(&dist_id, &100_000i128);
 
     // Register the currency token address
     distributor.register_currency_token(&admin, &currency_symbol, &currency_id.address());
@@ -397,6 +400,7 @@ fn claim_dividend_transfers_net_amount_to_claimer() {
         &Map::new(&t.env),
     );
 
+    advance_ledger(&t.env, 86400 - 1);
     let claimed = t.distributor.claim_dividend(&id, &claimer);
     // 50% of 1000 = 500, minus 0.5% fee (fee_rate=50 bps) = ~497
     assert!(claimed > 0);
@@ -421,6 +425,7 @@ fn claim_dividend_twice_panics() {
         &Map::new(&t.env),
     );
 
+    advance_ledger(&t.env, 3600);
     t.distributor.claim_dividend(&id, &claimer);
     t.distributor.claim_dividend(&id, &claimer); // second claim should panic
 }
@@ -489,6 +494,7 @@ fn calculate_available_dividend_returns_proportional_amount() {
         &Map::new(&t.env),
     );
 
+    advance_ledger(&t.env, 3600);
     let available = t.distributor.calculate_available_dividend(&id, &claimer);
     assert!(available > 0);
     assert!(available <= 500);
@@ -511,6 +517,7 @@ fn calculate_available_dividend_returns_zero_after_claim() {
         &Map::new(&t.env),
     );
 
+    advance_ledger(&t.env, 3600);
     t.distributor.claim_dividend(&id, &claimer);
     let available = t.distributor.calculate_available_dividend(&id, &claimer);
     assert_eq!(available, 0);
@@ -571,6 +578,7 @@ fn update_config_changes_fee_rate() {
         &DistributionCategory::Regular,
         &Map::new(&t.env),
     );
+    advance_ledger(&t.env, 86400 - 1);
     let claimed = t.distributor.claim_dividend(&id, &claimer);
     // 100% of supply → 1000 total, minus 1% fee = 990
     assert_eq!(claimed, 990);
@@ -592,7 +600,7 @@ fn migrate_preserves_config_and_currencies() {
         &t.admin,
         &t.token.address,
         &t.currency_symbol,
-        &500i128,
+        &1000i128,
         &deadline,
         &DistributionCategory::Regular,
         &Map::new(&t.env),
@@ -601,7 +609,7 @@ fn migrate_preserves_config_and_currencies() {
     // Distribution data persists
     let dist = t.distributor.get_distribution(&id);
     assert_eq!(dist.distribution_id, id);
-    assert_eq!(dist.total_amount, 500);
+    assert_eq!(dist.total_amount, 1000);
     assert!(dist.is_active);
 
     // Currency token still registered
@@ -627,12 +635,19 @@ fn migrate_preserves_claim_state() {
     );
 
     // Claim and verify state is consistent
+    advance_ledger(&t.env, 3600);
     let claimed = t.distributor.claim_dividend(&id, &claimer);
     assert!(claimed > 0);
 
     // Claim info should now exist
     let info = t.distributor.get_claim_info(&id, &claimer);
-    assert!(info.is_some());
+    let info = info.expect("claim metadata should be stored separately from claim state");
+    assert_eq!(info.distribution_id, id);
+    assert_eq!(info.claimer, claimer);
+    assert_eq!(
+        t.distributor.get_claim_state(&id, &claimer),
+        crate::dividend_distributor::ClaimState::Claimed
+    );
 
     // Available is zero after claim
     let available = t.distributor.calculate_available_dividend(&id, &claimer);
@@ -652,7 +667,7 @@ fn migrate_preserves_multiple_distributions() {
             &t.admin,
             &t.token.address,
             &t.currency_symbol,
-            &((100 * (i + 1)) as i128),
+            &((1000 * (i + 1)) as i128),
             &deadline,
             &DistributionCategory::Regular,
             &Map::new(&t.env),
@@ -672,7 +687,7 @@ fn migrate_preserves_multiple_distributions() {
     for i in 0..5 {
         let id = ids.get(i).unwrap();
         let dist = t.distributor.get_distribution(&id);
-        assert_eq!(dist.total_amount, (100 * (i + 1)) as i128);
+        assert_eq!(dist.total_amount, (1000 * (i + 1)) as i128);
     }
 }
 
@@ -698,7 +713,7 @@ fn migrate_with_empty_distributions() {
         &t.admin,
         &t.token.address,
         &t.currency_symbol,
-        &500i128,
+        &1000i128,
         &deadline,
         &DistributionCategory::Regular,
         &Map::new(&t.env),
@@ -941,6 +956,7 @@ fn claim_all_portfolio_dividends_multi_token() {
     create_distribution(&t, &t.token.address);
     create_distribution(&t, &token2.address);
 
+    advance_ledger(&t.env, 86400);
     let results = t.distributor.claim_all_portfolio_dividends(&claimer);
     assert_eq!(results.len(), 2);
 
@@ -971,6 +987,7 @@ fn claim_all_portfolio_dividends_partial_claims() {
     create_distribution(&t, &t.token.address);
     t.distributor.register_token(&t.admin, &token2.address);
 
+    advance_ledger(&t.env, 86400);
     let results = t.distributor.claim_all_portfolio_dividends(&claimer);
     assert_eq!(results.len(), 1);
     assert_eq!(results.get(0).unwrap().0, t.token.address);
@@ -989,6 +1006,7 @@ fn claim_all_portfolio_dividends_skips_unheld_tokens() {
     create_distribution(&t, &t.token.address);
     create_distribution(&t, &token2.address);
 
+    advance_ledger(&t.env, 86400);
     let results = t.distributor.claim_all_portfolio_dividends(&claimer);
     assert_eq!(results.len(), 1);
     assert_eq!(results.get(0).unwrap().0, t.token.address);
@@ -1156,6 +1174,7 @@ fn claim_on_valid_distribution_returns_positive_amount() {
         &Map::new(&t.env),
     );
 
+    advance_ledger(&t.env, 3600);
     let claimed = t.distributor.claim_dividend(&id, &claimer);
     assert!(claimed > 0);
 }
@@ -1279,6 +1298,7 @@ fn claim_works_with_map_storage() {
         &Map::new(&t.env),
     );
 
+    advance_ledger(&t.env, 3600);
     let claimed = t.distributor.claim_dividend(&id, &claimer);
     assert!(claimed > 0);
     // Claiming again must fail (AlreadyClaimed).
@@ -1313,8 +1333,8 @@ fn full_period_holder_receives_full_amount() {
     );
 
     // No snapshot recorded ⇒ treated as full-period holder.
-    // Claim at start + 1 second (well within the window).
-    advance_ledger(&t.env, 1);
+    // Claim just before the end so the holder has accrued nearly the full period.
+    advance_ledger(&t.env, 86400 - 1);
     let claimed = t.distributor.claim_dividend(&id, &claimer);
 
     // Full pro-rata = 1000; fee = 0.5% = 5; net = 995.
@@ -1445,7 +1465,7 @@ fn record_holding_snapshot_is_idempotent() {
 
     // The effective snapshot (first_ts) is ≤ dist.start_time, so the holder
     // is treated as full-period: should receive close to 100%.
-    advance_ledger(&t.env, 1);
+    advance_ledger(&t.env, 3600);
     let claimed = t.distributor.claim_dividend(&id, &claimer);
     // Full weight → ~995 net.
     assert!(

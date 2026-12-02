@@ -755,6 +755,40 @@ impl DividendDistributor {
         }
     }
 
+    fn ensure_claim_not_processed(env: &Env, claim_key: &ClaimKey) {
+        let claim_states: Map<ClaimKey, ClaimState> = env
+            .storage()
+            .instance()
+            .get(&Symbol::new(env, "claim_states"))
+            .unwrap_or(Map::new(env));
+
+        match claim_states
+            .get(claim_key.clone())
+            .unwrap_or(ClaimState::Unclaimed)
+        {
+            ClaimState::Claimed => panic_with_error!(env, DividendError::AlreadyClaimed),
+            ClaimState::InProgress => panic_with_error!(env, DividendError::InvalidParameters),
+            ClaimState::Unclaimed => {}
+        }
+
+        // Older versions stored the claim state directly at this key.
+        if env.storage().instance().has(claim_key) {
+            panic_with_error!(env, DividendError::AlreadyClaimed);
+        }
+    }
+
+    fn set_claim_state(env: &Env, claim_key: &ClaimKey, state: ClaimState) {
+        let mut claim_states: Map<ClaimKey, ClaimState> = env
+            .storage()
+            .instance()
+            .get(&Symbol::new(env, "claim_states"))
+            .unwrap_or(Map::new(env));
+        claim_states.set(claim_key.clone(), state);
+        env.storage()
+            .instance()
+            .set(&Symbol::new(env, "claim_states"), &claim_states);
+    }
+
     /// Claim dividend with yield-farming boost applied.
     ///
     /// Identical to `claim_dividend` but multiplies `claimable_amount` by the
@@ -791,9 +825,8 @@ impl DividendDistributor {
             distribution_id,
             claimer: claimer.clone(),
         };
-        if env.storage().instance().has(&ck) {
-            panic_with_error!(&env, DividendError::AlreadyClaimed);
-        }
+        Self::ensure_claim_not_processed(&env, &ck);
+        Self::set_claim_state(&env, &ck, ClaimState::InProgress);
 
         let rwa_client = RWATokenClient::new(&env, &distribution.token_address);
         let balance = rwa_client.get_balance(&claimer).amount;
@@ -864,6 +897,7 @@ impl DividendDistributor {
         };
 
         env.storage().instance().set(&ck, &claim_info);
+        Self::set_claim_state(&env, &ck, ClaimState::Claimed);
 
         let tot_key = Symbol::new(&env, "clm_tot");
         let mut totals: Map<u64, i128> = env
@@ -921,17 +955,8 @@ impl DividendDistributor {
             distribution_id,
             claimer: claimer.clone(),
         };
-        // Issue #134: claim state machine — reject already-claimed or in-progress claims.
-        let claim_state: ClaimState = env
-            .storage()
-            .instance()
-            .get(&ck)
-            .unwrap_or(ClaimState::Unclaimed);
-        match claim_state {
-            ClaimState::Claimed => panic_with_error!(&env, DividendError::AlreadyClaimed),
-            ClaimState::InProgress => panic_with_error!(&env, DividendError::InvalidParameters),
-            ClaimState::Unclaimed => {}
-        }
+        Self::ensure_claim_not_processed(&env, &ck);
+        Self::set_claim_state(&env, &ck, ClaimState::InProgress);
 
         let rwa_client = RWATokenClient::new(&env, &distribution.token_address);
         let balance = rwa_client.get_balance(&claimer).amount;
@@ -1056,9 +1081,7 @@ impl DividendDistributor {
         };
 
         env.storage().instance().set(&ck, &claim_info);
-
-        // Issue #134: mark claim as Claimed after successful transfer.
-        env.storage().instance().set(&ck, &ClaimState::Claimed);
+        Self::set_claim_state(&env, &ck, ClaimState::Claimed);
 
         let tot_key = Symbol::new(&env, "clm_tot");
         let mut totals: Map<u64, i128> = env
@@ -1765,10 +1788,18 @@ impl DividendDistributor {
             distribution_id,
             claimer,
         };
-        env.storage()
+        let claim_states: Map<ClaimKey, ClaimState> = env
+            .storage()
             .instance()
-            .get(&ck)
-            .unwrap_or(ClaimState::Unclaimed)
+            .get(&Symbol::new(&env, "claim_states"))
+            .unwrap_or(Map::new(&env));
+        claim_states.get(ck.clone()).unwrap_or_else(|| {
+            if env.storage().instance().has(&ck) {
+                ClaimState::Claimed
+            } else {
+                ClaimState::Unclaimed
+            }
+        })
     }
 
     /// Issue #131: creates a distribution bound to a recurring cron-like schedule.

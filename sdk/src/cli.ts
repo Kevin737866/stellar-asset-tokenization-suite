@@ -4,8 +4,8 @@ import {
   Operation,
   TransactionBuilder,
   Keypair,
-  Horizon
-} from '@stellar/stellar-sdk';
+} from '@stellar/stellar-base';
+import { Horizon } from '@stellar/stellar-sdk';
 import * as readline from 'readline';
 import { STELLAR_NETWORKS } from './constants';
 import { CustodyClient } from './custody';

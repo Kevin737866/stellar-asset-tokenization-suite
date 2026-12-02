@@ -7,7 +7,7 @@
   "scripts": {
     "build": "tsc",
     "dev": "tsc --watch",
-    "test": "jest",
+    "test": "jest --runInBand",
     "lint": "eslint sdk/src --ext .ts",
     "clean": "rm -rf dist",
     "cli": "node dist/cli.js",
