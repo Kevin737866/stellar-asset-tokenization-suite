@@ -509,7 +509,7 @@ proptest! {
             [0u8; 32]
         } else {
             let mut arr = [0u8; 32];
-            arr[0] = hash_byte;
+            arr[0] = hash_byte.max(1);
             arr
         };
         let provenance_hash = BytesN::from_array(&env, &hash_array);

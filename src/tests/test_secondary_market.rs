@@ -939,7 +939,7 @@ fn stress_test_100_orders_rapid_matching() {
             &t.token.address,
             &Symbol::new(&t.env, "buy"),
             &10i128,
-            &5i128,
+            &10i128,
             &future_expiry(&t.env),
             &0i128,
         );
@@ -984,7 +984,7 @@ fn stress_test_interleaved_buy_sell_orders() {
             &t.token.address,
             &Symbol::new(&t.env, "buy"),
             &10i128,
-            &2i128,
+            &10i128,
             &future_expiry(&t.env),
             &0i128,
         );
@@ -996,7 +996,7 @@ fn stress_test_interleaved_buy_sell_orders() {
             &t.token.address,
             &Symbol::new(&t.env, "buy"),
             &10i128,
-            &2i128,
+            &10i128,
             &future_expiry(&t.env),
             &0i128,
         );

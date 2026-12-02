@@ -303,6 +303,7 @@ fn migrate_preserves_whitelist_data() {
 
     // Whitelisted user bypasses KYC
     let stranger = Address::generate(&env);
+    client.add_to_whitelist(&admin, &stranger);
     assert!(client.check_compliance(&user, &stranger, &100));
 }
 
@@ -402,6 +403,7 @@ fn data_integrity_with_complex_state() {
     assert!(!client.check_compliance(&blacklisted_user, &stranger, &100));
 
     // Whitelisted passes
+    client.add_to_whitelist(&admin, &stranger);
     assert!(client.check_compliance(&whitelisted_user, &stranger, &100));
 
     // Limits work

@@ -1,7 +1,7 @@
 #![cfg(test)]
 
 use soroban_sdk::{
-    testutils::{Address as _, Events as _},
+    testutils::{Address as _, Events as _, Ledger},
     Address, BytesN, Env, Map, Symbol, TryIntoVal as _, Vec,
 };
 
@@ -17,6 +17,7 @@ struct GovEnv {
     env: Env,
     admin: Address,
     owner2: Address,
+    governance_context: Address,
     token: RWATokenClient<'static>,
 }
 
@@ -52,12 +53,22 @@ fn setup() -> GovEnv {
         env,
         admin,
         owner2,
+        governance_context: compliance_id,
         token,
     }
 }
 
+macro_rules! governance_call {
+    ($g:expr, $call:expr) => {
+        $g.env.as_contract(&$g.governance_context, || $call)
+    };
+}
+
 fn init_governance(g: &GovEnv, owners: &Vec<Address>, threshold: u32, timelock: u64) {
-    shared_governance::write_governance(&g.env, &g.admin, owners, threshold, timelock);
+    governance_call!(
+        g,
+        shared_governance::write_governance(&g.env, &g.admin, owners, threshold, timelock)
+    );
 }
 
 fn assert_event_published(env: &Env, name: &str) {
@@ -86,11 +97,14 @@ fn initialize_sets_storage_and_creates_proposal() {
     let owners = Vec::from_array(&g.env, [g.admin.clone(), g.owner2.clone()]);
     init_governance(&g, &owners, 1, 0);
 
-    let id = shared_governance::create_proposal(
-        g.env.clone(),
-        g.owner2.clone(),
-        Symbol::new(&g.env, "upgrade"),
-        BytesN::from_array(&g.env, &[7u8; 32]),
+    let id = governance_call!(
+        g,
+        shared_governance::create_proposal(
+            g.env.clone(),
+            g.owner2.clone(),
+            Symbol::new(&g.env, "upgrade"),
+            BytesN::from_array(&g.env, &[7u8; 32]),
+        )
     );
     assert_eq!(id, 1);
 }
@@ -103,11 +117,14 @@ fn non_owner_cannot_create_proposal() {
     init_governance(&g, &owners, 1, 0);
 
     let stranger = Address::generate(&g.env);
-    shared_governance::create_proposal(
-        g.env.clone(),
-        stranger,
-        Symbol::new(&g.env, "upgrade"),
-        BytesN::from_array(&g.env, &[7u8; 32]),
+    governance_call!(
+        g,
+        shared_governance::create_proposal(
+            g.env.clone(),
+            stranger,
+            Symbol::new(&g.env, "upgrade"),
+            BytesN::from_array(&g.env, &[7u8; 32]),
+        )
     );
 }
 
@@ -120,14 +137,23 @@ fn create_proposal_allowed_when_unlocked_balance_meets_minimum() {
     init_governance(&g, &owners, 1, 0);
 
     g.token.mint(&g.admin, &g.owner2, &100_000i128);
-    shared_governance::set_min_proposal_balance(&g.env, g.admin.clone(), 50_000u128);
-    shared_governance::set_stake_token(&g.env, g.admin.clone(), g.token.address.clone());
+    governance_call!(
+        g,
+        shared_governance::set_min_proposal_balance(&g.env, g.admin.clone(), 50_000u128)
+    );
+    governance_call!(
+        g,
+        shared_governance::set_stake_token(&g.env, g.admin.clone(), g.token.address.clone())
+    );
 
-    let id = shared_governance::create_proposal(
-        g.env.clone(),
-        g.owner2.clone(),
-        Symbol::new(&g.env, "upgrade"),
-        BytesN::from_array(&g.env, &[7u8; 32]),
+    let id = governance_call!(
+        g,
+        shared_governance::create_proposal(
+            g.env.clone(),
+            g.owner2.clone(),
+            Symbol::new(&g.env, "upgrade"),
+            BytesN::from_array(&g.env, &[7u8; 32]),
+        )
     );
     assert_eq!(id, 1);
 }
@@ -140,14 +166,23 @@ fn create_proposal_rejected_when_below_minimum() {
     init_governance(&g, &owners, 1, 0);
 
     g.token.mint(&g.admin, &g.owner2, &100_000i128);
-    shared_governance::set_min_proposal_balance(&g.env, g.admin.clone(), 200_000u128);
-    shared_governance::set_stake_token(&g.env, g.admin.clone(), g.token.address.clone());
+    governance_call!(
+        g,
+        shared_governance::set_min_proposal_balance(&g.env, g.admin.clone(), 200_000u128)
+    );
+    governance_call!(
+        g,
+        shared_governance::set_stake_token(&g.env, g.admin.clone(), g.token.address.clone())
+    );
 
-    shared_governance::create_proposal(
-        g.env.clone(),
-        g.owner2.clone(),
-        Symbol::new(&g.env, "upgrade"),
-        BytesN::from_array(&g.env, &[7u8; 32]),
+    governance_call!(
+        g,
+        shared_governance::create_proposal(
+            g.env.clone(),
+            g.owner2.clone(),
+            Symbol::new(&g.env, "upgrade"),
+            BytesN::from_array(&g.env, &[7u8; 32]),
+        )
     );
 }
 
@@ -162,14 +197,23 @@ fn locked_tokens_do_not_count_toward_minimum() {
     g.token.mint(&g.admin, &g.owner2, &100_000i128);
     g.token
         .lock_tokens(&g.owner2, &g.owner2, &80_000i128, &3600u64);
-    shared_governance::set_min_proposal_balance(&g.env, g.admin.clone(), 50_000u128);
-    shared_governance::set_stake_token(&g.env, g.admin.clone(), g.token.address.clone());
+    governance_call!(
+        g,
+        shared_governance::set_min_proposal_balance(&g.env, g.admin.clone(), 50_000u128)
+    );
+    governance_call!(
+        g,
+        shared_governance::set_stake_token(&g.env, g.admin.clone(), g.token.address.clone())
+    );
 
-    shared_governance::create_proposal(
-        g.env.clone(),
-        g.owner2.clone(),
-        Symbol::new(&g.env, "upgrade"),
-        BytesN::from_array(&g.env, &[7u8; 32]),
+    governance_call!(
+        g,
+        shared_governance::create_proposal(
+            g.env.clone(),
+            g.owner2.clone(),
+            Symbol::new(&g.env, "upgrade"),
+            BytesN::from_array(&g.env, &[7u8; 32]),
+        )
     );
 }
 
@@ -181,15 +225,24 @@ fn updating_minimum_changes_enforcement() {
     init_governance(&g, &owners, 1, 0);
 
     g.token.mint(&g.admin, &g.owner2, &100_000i128);
-    shared_governance::set_stake_token(&g.env, g.admin.clone(), g.token.address.clone());
+    governance_call!(
+        g,
+        shared_governance::set_stake_token(&g.env, g.admin.clone(), g.token.address.clone())
+    );
 
     // Below the new higher threshold -> rejected.
-    shared_governance::set_min_proposal_balance(&g.env, g.admin.clone(), 150_000u128);
-    shared_governance::create_proposal(
-        g.env.clone(),
-        g.owner2.clone(),
-        Symbol::new(&g.env, "upgrade"),
-        BytesN::from_array(&g.env, &[7u8; 32]),
+    governance_call!(
+        g,
+        shared_governance::set_min_proposal_balance(&g.env, g.admin.clone(), 150_000u128)
+    );
+    governance_call!(
+        g,
+        shared_governance::create_proposal(
+            g.env.clone(),
+            g.owner2.clone(),
+            Symbol::new(&g.env, "upgrade"),
+            BytesN::from_array(&g.env, &[7u8; 32]),
+        )
     );
 }
 
@@ -200,17 +253,29 @@ fn lowering_minimum_allows_proposal_after_raise() {
     init_governance(&g, &owners, 1, 0);
 
     g.token.mint(&g.admin, &g.owner2, &100_000i128);
-    shared_governance::set_stake_token(&g.env, g.admin.clone(), g.token.address.clone());
+    governance_call!(
+        g,
+        shared_governance::set_stake_token(&g.env, g.admin.clone(), g.token.address.clone())
+    );
 
     // Too high initially, then lowered to something owner2 can satisfy.
-    shared_governance::set_min_proposal_balance(&g.env, g.admin.clone(), 150_000u128);
-    shared_governance::set_min_proposal_balance(&g.env, g.admin.clone(), 100_000u128);
+    governance_call!(
+        g,
+        shared_governance::set_min_proposal_balance(&g.env, g.admin.clone(), 150_000u128)
+    );
+    governance_call!(
+        g,
+        shared_governance::set_min_proposal_balance(&g.env, g.admin.clone(), 100_000u128)
+    );
 
-    let id = shared_governance::create_proposal(
-        g.env.clone(),
-        g.owner2.clone(),
-        Symbol::new(&g.env, "upgrade"),
-        BytesN::from_array(&g.env, &[7u8; 32]),
+    let id = governance_call!(
+        g,
+        shared_governance::create_proposal(
+            g.env.clone(),
+            g.owner2.clone(),
+            Symbol::new(&g.env, "upgrade"),
+            BytesN::from_array(&g.env, &[7u8; 32]),
+        )
     );
     assert_eq!(id, 1);
 }
@@ -220,11 +285,14 @@ fn lowering_minimum_allows_proposal_after_raise() {
 fn make_proposal(g: &GovEnv) -> u64 {
     let owners = Vec::from_array(&g.env, [g.admin.clone(), g.owner2.clone()]);
     init_governance(g, &owners, 1, 0);
-    shared_governance::create_proposal(
-        g.env.clone(),
-        g.admin.clone(),
-        Symbol::new(&g.env, "upgrade"),
-        BytesN::from_array(&g.env, &[7u8; 32]),
+    governance_call!(
+        g,
+        shared_governance::create_proposal(
+            g.env.clone(),
+            g.admin.clone(),
+            Symbol::new(&g.env, "upgrade"),
+            BytesN::from_array(&g.env, &[7u8; 32]),
+        )
     )
 }
 
@@ -235,11 +303,14 @@ fn council_update_publishes_event() {
 
     let c1 = Address::generate(&g.env);
     let c2 = Address::generate(&g.env);
-    shared_governance::update_council(
-        &g.env,
-        g.admin.clone(),
-        Vec::from_array(&g.env, [c1, c2]),
-        2,
+    governance_call!(
+        g,
+        shared_governance::update_council(
+            &g.env,
+            g.admin.clone(),
+            Vec::from_array(&g.env, [c1, c2]),
+            2,
+        )
     );
 
     assert_event_published(&g.env, "council_updated");
@@ -252,31 +323,49 @@ fn council_veto_requires_threshold_of_votes() {
 
     let c1 = Address::generate(&g.env);
     let c2 = Address::generate(&g.env);
-    shared_governance::update_council(
-        &g.env,
-        g.admin.clone(),
-        Vec::from_array(&g.env, [c1.clone(), c2.clone()]),
-        2,
+    governance_call!(
+        g,
+        shared_governance::update_council(
+            &g.env,
+            g.admin.clone(),
+            Vec::from_array(&g.env, [c1.clone(), c2.clone()]),
+            2,
+        )
     );
 
-    shared_governance::approve(g.env.clone(), g.admin.clone(), id);
-    assert!(shared_governance::can_execute(
-        &g.env,
-        id,
-        Symbol::new(&g.env, "upgrade"),
-        BytesN::from_array(&g.env, &[7u8; 32]),
+    governance_call!(
+        g,
+        shared_governance::approve(g.env.clone(), g.admin.clone(), id)
+    );
+    g.env
+        .ledger()
+        .set_timestamp(g.env.ledger().timestamp() + 86400);
+    assert!(governance_call!(
+        g,
+        shared_governance::can_execute(
+            &g.env,
+            id,
+            Symbol::new(&g.env, "upgrade"),
+            BytesN::from_array(&g.env, &[7u8; 32]),
+        )
     ));
 
     // First council vote: M-of-N (2-of-2) not yet reached.
-    let votes = shared_governance::veto_proposal(g.env.clone(), c1, id);
+    let votes = governance_call!(g, shared_governance::veto_proposal(g.env.clone(), c1, id));
     assert_eq!(votes, 1);
-    assert!(!shared_governance::proposal_is_vetoed(&g.env, id));
+    assert!(!governance_call!(
+        g,
+        shared_governance::proposal_is_vetoed(&g.env, id)
+    ));
 
     // Second council vote reaches the threshold and vetoes the proposal.
-    let votes = shared_governance::veto_proposal(g.env.clone(), c2, id);
+    let votes = governance_call!(g, shared_governance::veto_proposal(g.env.clone(), c2, id));
     assert_eq!(votes, 2);
-    assert!(shared_governance::proposal_is_vetoed(&g.env, id));
     assert_event_published(&g.env, "proposal_vetoed");
+    assert!(governance_call!(
+        g,
+        shared_governance::proposal_is_vetoed(&g.env, id)
+    ));
 }
 
 #[test]
@@ -286,22 +375,34 @@ fn veto_threshold_not_reached_proposal_stays_executable() {
 
     let c1 = Address::generate(&g.env);
     let c2 = Address::generate(&g.env);
-    shared_governance::update_council(
-        &g.env,
-        g.admin.clone(),
-        Vec::from_array(&g.env, [c1.clone(), c2]),
-        2,
+    governance_call!(
+        g,
+        shared_governance::update_council(
+            &g.env,
+            g.admin.clone(),
+            Vec::from_array(&g.env, [c1.clone(), c2]),
+            2,
+        )
     );
 
-    shared_governance::approve(g.env.clone(), g.admin.clone(), id);
+    governance_call!(
+        g,
+        shared_governance::approve(g.env.clone(), g.admin.clone(), id)
+    );
+    g.env
+        .ledger()
+        .set_timestamp(g.env.ledger().timestamp() + 86400);
 
     // Below the M-of-N threshold no veto is applied yet.
-    shared_governance::veto_proposal(g.env.clone(), c1, id);
-    assert!(shared_governance::can_execute(
-        &g.env,
-        id,
-        Symbol::new(&g.env, "upgrade"),
-        BytesN::from_array(&g.env, &[7u8; 32]),
+    governance_call!(g, shared_governance::veto_proposal(g.env.clone(), c1, id));
+    assert!(governance_call!(
+        g,
+        shared_governance::can_execute(
+            &g.env,
+            id,
+            Symbol::new(&g.env, "upgrade"),
+            BytesN::from_array(&g.env, &[7u8; 32]),
+        )
     ));
 }
 
@@ -312,10 +413,21 @@ fn non_council_member_cannot_veto() {
     let id = make_proposal(&g);
 
     let c1 = Address::generate(&g.env);
-    shared_governance::update_council(&g.env, g.admin.clone(), Vec::from_array(&g.env, [c1]), 1);
+    governance_call!(
+        g,
+        shared_governance::update_council(
+            &g.env,
+            g.admin.clone(),
+            Vec::from_array(&g.env, [c1]),
+            1
+        )
+    );
 
     let outsider = Address::generate(&g.env);
-    shared_governance::veto_proposal(g.env.clone(), outsider, id);
+    governance_call!(
+        g,
+        shared_governance::veto_proposal(g.env.clone(), outsider, id)
+    );
 }
 
 #[test]
@@ -324,17 +436,23 @@ fn single_member_council_vetoes_immediately() {
     let id = make_proposal(&g);
 
     let c1 = Address::generate(&g.env);
-    shared_governance::update_council(
-        &g.env,
-        g.admin.clone(),
-        Vec::from_array(&g.env, [c1.clone()]),
-        1,
+    governance_call!(
+        g,
+        shared_governance::update_council(
+            &g.env,
+            g.admin.clone(),
+            Vec::from_array(&g.env, [c1.clone()]),
+            1,
+        )
     );
 
-    let votes = shared_governance::veto_proposal(g.env.clone(), c1, id);
+    let votes = governance_call!(g, shared_governance::veto_proposal(g.env.clone(), c1, id));
     assert_eq!(votes, 1);
-    assert!(shared_governance::proposal_is_vetoed(&g.env, id));
     assert_event_published(&g.env, "proposal_vetoed");
+    assert!(governance_call!(
+        g,
+        shared_governance::proposal_is_vetoed(&g.env, id)
+    ));
 }
 
 #[test]
@@ -344,15 +462,21 @@ fn duplicate_veto_vote_panics() {
     let id = make_proposal(&g);
 
     let c1 = Address::generate(&g.env);
-    shared_governance::update_council(
-        &g.env,
-        g.admin.clone(),
-        Vec::from_array(&g.env, [c1.clone()]),
-        1,
+    governance_call!(
+        g,
+        shared_governance::update_council(
+            &g.env,
+            g.admin.clone(),
+            Vec::from_array(&g.env, [c1.clone()]),
+            1,
+        )
     );
 
-    shared_governance::veto_proposal(g.env.clone(), c1.clone(), id);
-    shared_governance::veto_proposal(g.env.clone(), c1, id);
+    governance_call!(
+        g,
+        shared_governance::veto_proposal(g.env.clone(), c1.clone(), id)
+    );
+    governance_call!(g, shared_governance::veto_proposal(g.env.clone(), c1, id));
 }
 
 #[test]
@@ -361,20 +485,26 @@ fn vetoed_proposal_can_never_execute() {
     let id = make_proposal(&g);
 
     let c1 = Address::generate(&g.env);
-    shared_governance::update_council(
-        &g.env,
-        g.admin.clone(),
-        Vec::from_array(&g.env, [c1.clone()]),
-        1,
+    governance_call!(
+        g,
+        shared_governance::update_council(
+            &g.env,
+            g.admin.clone(),
+            Vec::from_array(&g.env, [c1.clone()]),
+            1,
+        )
     );
 
-    shared_governance::veto_proposal(g.env.clone(), c1, id);
+    governance_call!(g, shared_governance::veto_proposal(g.env.clone(), c1, id));
 
-    assert!(!shared_governance::can_execute(
-        &g.env,
-        id,
-        Symbol::new(&g.env, "upgrade"),
-        BytesN::from_array(&g.env, &[7u8; 32]),
+    assert!(!governance_call!(
+        g,
+        shared_governance::can_execute(
+            &g.env,
+            id,
+            Symbol::new(&g.env, "upgrade"),
+            BytesN::from_array(&g.env, &[7u8; 32]),
+        )
     ));
 }
 
@@ -385,13 +515,19 @@ fn executing_vetoed_proposal_panics() {
     let id = make_proposal(&g);
 
     let c1 = Address::generate(&g.env);
-    shared_governance::update_council(
-        &g.env,
-        g.admin.clone(),
-        Vec::from_array(&g.env, [c1.clone()]),
-        1,
+    governance_call!(
+        g,
+        shared_governance::update_council(
+            &g.env,
+            g.admin.clone(),
+            Vec::from_array(&g.env, [c1.clone()]),
+            1,
+        )
     );
 
-    shared_governance::veto_proposal(g.env.clone(), c1, id);
-    shared_governance::execute_mark(g.env.clone(), g.admin.clone(), id);
+    governance_call!(g, shared_governance::veto_proposal(g.env.clone(), c1, id));
+    governance_call!(
+        g,
+        shared_governance::execute_mark(g.env.clone(), g.admin.clone(), id)
+    );
 }

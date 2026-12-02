@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import { SecondaryMarketClient } from '../secondaryMarket';
 
 describe('SecondaryMarketClient VWAP/TWAP', () => {
@@ -10,9 +10,9 @@ describe('SecondaryMarketClient VWAP/TWAP', () => {
       contracts: { secondaryMarket: 'CABC...' }
     } as any);
     (client as any).server = {
-      simulateTransaction: vi.fn().mockResolvedValue({ result: { retval: 'mock' } })
+      simulateTransaction: jest.fn().mockResolvedValue({ result: { retval: 'mock' } })
     };
-    (client as any).extractScValString = vi.fn().mockReturnValue('123.45');
+    (client as any).extractScValString = jest.fn().mockReturnValue('123.45');
   });
 
   it('getVWAP calls get_vwap and returns a string value', async () => {

@@ -2,7 +2,6 @@
  * Regression tests for CLI process exit codes (issue #414).
  * Validation failures exit 2, network failures exit 4, success exits 0.
  */
-
 const mockLoadAccount = jest.fn();
 const mockSubmitTransaction = jest.fn();
 const mockVerifyAssetBacking = jest.fn();
@@ -30,8 +29,9 @@ const horizonDeps: CliDeps = {
   }),
 };
 
-const SECRET = 'SABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVW';
-const ADDRESS = 'GABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVW';
+const SECRET = 'SCDULDUZQMHPZFBVBD732SWCYIECH6TGCLQJ36EKPAIAMOO4TWRK6MZH';
+const ADDRESS = 'GCFGDWBDKSATBV6H2GHFWGL5K6HGYTZETS6KHCGA35LMUMWB5MIHOV7K';
+const CONTRACT_ADDRESS = 'CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ';
 const HASH = 'a'.repeat(64);
 
 function createPoolArgs(overrides: Record<string, string> = {}): string[] {
@@ -48,8 +48,8 @@ function createPoolArgs(overrides: Record<string, string> = {}): string[] {
 
 function liquidateArgs(overrides: Record<string, string> = {}): string[] {
   const base: Record<string, string> = {
-    'asset-id': ADDRESS,
-    'custody-validator': ADDRESS,
+    'asset-id': CONTRACT_ADDRESS,
+    'custody-validator': CONTRACT_ADDRESS,
     secret: SECRET,
     'evidence-hash': HASH,
     force: 'true',

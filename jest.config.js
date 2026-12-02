@@ -15,6 +15,6 @@ module.exports = {
   transform: {
     '^.+\\.tsx?$': ['ts-jest', { tsconfig: '<rootDir>/tsconfig.json' }],
   },
-  transformIgnorePatterns: ['node_modules/(?!(stellar-sdk|@stellar)/)'],
+  transformIgnorePatterns: ['/node_modules/'],
   testPathIgnorePatterns: ['/node_modules/'],
 };
