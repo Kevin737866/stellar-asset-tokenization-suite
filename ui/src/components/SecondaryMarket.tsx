@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Address } from '@stellar/stellar-sdk';
 import type { StellarRWASDK } from '../lib/sdkTypes';
-import type { AssetInfo, OrderBook, Trade, Order, OrderType } from '../lib/types';
+import { OrderType } from '../lib/types';
+import type { AssetInfo, OrderBook, Trade, Order } from '../lib/types';
 import { useToast, useErrorTranslator } from './Toast';
 
 interface SecondaryMarketProps {
@@ -28,6 +29,23 @@ const isNetworkFailure = (error: unknown): boolean => {
   return code === 'NETWORK_ERROR' || message.includes('fetch') || message.includes('Network');
 };
 
+const getOrderFillStatus = (order: Order) => {
+  const total = Number(order.amount);
+  const filled = Number(order.filledAmount);
+  const remaining = Number(order.remainingAmount);
+  const isPartiallyFilled = filled > 0 && remaining > 0;
+
+  return {
+    total: order.amount,
+    remaining: order.remainingAmount,
+    isPartiallyFilled,
+    filledPercent: Number.isFinite(total) && total > 0
+      ? Math.min(100, Math.round((filled / total) * 100))
+      : 0,
+    statusLabel: isPartiallyFilled ? 'Partially Filled' : 'Open',
+  };
+};
+
 const QUOTE_CURRENCY = 'USDC';
 const QUOTE_CURRENCY_DECIMALS = 6;
 
@@ -41,7 +59,7 @@ const SecondaryMarket: React.FC<SecondaryMarketProps> = ({ sdk, asset, userAddre
   const [userOrders, setUserOrders] = useState<Order[]>([]);
   const [ordersFetchError, setOrdersFetchError] = useState<string | null>(null);
   const [kycStatus, setKycStatus] = useState<boolean>(false);
-  const [dividendHalt, setDividendHalt] = useState<boolean>(false);
+  const [dividendHalt] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<{ id: number; message: string } | null>(null);
   const statusMessageSequence = useRef(0);
 
@@ -193,7 +211,7 @@ const SecondaryMarket: React.FC<SecondaryMarketProps> = ({ sdk, asset, userAddre
   };
 
   const fetchFeePreview = useCallback(async () => {
-    if (!price || !amount || parseFloat(price) <= 0 || parseFloat(amount) <= 0) {
+    if (!isPositiveFiniteNumber(price) || !isPositiveFiniteNumber(amount)) {
       setFeePreview(null);
       return;
     }
@@ -216,8 +234,8 @@ const SecondaryMarket: React.FC<SecondaryMarketProps> = ({ sdk, asset, userAddre
     return () => clearInterval(interval);
   }, [fetchMarketData]);
 
-  const handlePlaceOrder = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handlePlaceOrder = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     setStatusMessage(null);
 
     if (!kycStatus) {
@@ -241,13 +259,13 @@ const SecondaryMarket: React.FC<SecondaryMarketProps> = ({ sdk, asset, userAddre
       return;
     }
 
-    if (!price || parseFloat(price) <= 0) {
+    if (!isPositiveFiniteNumber(price)) {
       const message = 'Please enter a valid price greater than zero.';
       setStatusMessage({ id: ++statusMessageSequence.current, message });
       toast.warning('Invalid Price', message);
       return;
     }
-    if (!amount || parseFloat(amount) <= 0) {
+    if (!isPositiveFiniteNumber(amount)) {
       const message = 'Please enter a valid amount greater than zero.';
       setStatusMessage({ id: ++statusMessageSequence.current, message });
       toast.warning('Invalid Amount', message);
@@ -619,7 +637,7 @@ const SecondaryMarket: React.FC<SecondaryMarketProps> = ({ sdk, asset, userAddre
                 <tbody>
                   {userOrders.map((order) => {
                     const fillStatus = getOrderFillStatus(order);
-                    const isBuy = order.orderType === OrderType.BUY || order.orderType === 'buy';
+                    const isBuy = order.orderType === OrderType.BUY;
                     return (
                       <tr key={order.orderId} className="border-b border-gray-100 dark:border-gray-800 last:border-b-0">
                         <td className="py-2 font-medium text-gray-700 dark:text-gray-300">#{order.orderId}</td>
