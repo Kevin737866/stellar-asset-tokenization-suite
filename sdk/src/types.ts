@@ -1,4 +1,4 @@
-import { Address, Asset, Operation, Transaction, Horizon } from 'stellar-sdk';
+import { Address, Asset, Operation, Transaction, Horizon } from '@stellar/stellar-sdk';
 
 // Core Types
 export interface AssetInfo {
@@ -507,6 +507,80 @@ export interface CustodyEvent {
   timestamp: Date;
   txHash: string;
 }
+
+export type StreamEventType =
+  | 'Transfer'
+  | 'Trade'
+  | 'DividendClaim'
+  | 'KYCUpdate'
+  | 'CustodyAttestation';
+
+export interface StreamEvent {
+  type: StreamEventType;
+  tokenAddress?: string;
+  userAddress?: string;
+  data: unknown;
+  timestamp: number;
+  txHash?: string;
+  ledger?: number;
+}
+
+export interface EventFilter {
+  tokenAddress?: string | string[];
+  userAddress?: string | string[];
+}
+
+export type EventStreamStatus =
+  | 'idle'
+  | 'connecting'
+  | 'open'
+  | 'reconnecting'
+  | 'closed';
+
+export interface EventStreamConfig {
+  url: string;
+  protocols?: string | string[];
+  webSocketImpl?: WebSocketConstructor;
+  autoReconnect?: boolean;
+  maxReconnectAttempts?: number;
+  baseReconnectDelayMs?: number;
+  maxReconnectDelayMs?: number;
+  backoffMultiplier?: number;
+  reconnectJitter?: number;
+  heartbeatIntervalMs?: number;
+  heartbeatTimeoutMs?: number;
+  connectTimeoutMs?: number;
+}
+
+export interface EventStreamState {
+  status: EventStreamStatus;
+  url: string;
+  reconnectAttempts: number;
+  subscriptionCount: number;
+  lastMessageAt?: number;
+}
+
+export type EventStreamLifecycleEvent =
+  | { type: 'open' }
+  | { type: 'close'; code?: number; reason?: string }
+  | { type: 'error'; error: Error }
+  | { type: 'reconnecting'; attempt: number; delayMs: number }
+  | { type: 'stale' };
+
+export interface MinimalWebSocket {
+  readonly readyState: number;
+  onopen: ((event?: unknown) => void) | null;
+  onmessage: ((event: { data: unknown }) => void) | null;
+  onerror: ((event: any) => void) | null;
+  onclose: ((event: any) => void) | null;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+}
+
+export type WebSocketConstructor = new (
+  url: string,
+  protocols?: string | string[]
+) => MinimalWebSocket;
 
 // Horizon Error Types (Issue #209)
 export interface HorizonErrorResult {

@@ -1,14 +1,10 @@
 #![cfg(test)]
 
-use soroban_sdk::{
-    testutils::storage::{Instance as _, Persistent as _},
-    testutils::Address as _,
-    Address, BytesN, Env, Map, String, Symbol, Vec,
-};
+use soroban_sdk::{testutils::Address as _, Address, BytesN, Env, Map, String, Symbol, Vec};
 
 use crate::asset_factory::{
-    validate_metadata, AssetClass, AssetConfig, AssetFactory, AssetFactoryClient,
-    AssetFactoryError, AssetInfo, AssetQueryFilter, ComplianceRules, AssetTemplate,
+    validate_metadata, AssetClass, AssetConfig, AssetFactory, AssetFactoryClient, AssetInfo,
+    AssetQueryFilter, AssetTemplate, ComplianceRules,
 };
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -40,7 +36,7 @@ fn setup() -> (Env, Address, AssetFactoryClient<'static>) {
     let env = Env::default();
     env.mock_all_auths();
     let admin = Address::generate(&env);
-    let contract_id = env.register_contract(None, AssetFactory);
+    let contract_id = env.register(AssetFactory, ());
     let client = AssetFactoryClient::new(&env, &contract_id);
     client.initialize(&admin, &admin);
     let client: AssetFactoryClient<'static> = unsafe { core::mem::transmute(client) };
@@ -54,7 +50,7 @@ fn initialize_succeeds() {
     let env = Env::default();
     env.mock_all_auths();
     let admin = Address::generate(&env);
-    let contract_id = env.register_contract(None, AssetFactory);
+    let contract_id = env.register(AssetFactory, ());
     let client = AssetFactoryClient::new(&env, &contract_id);
     // Should not panic
     client.initialize(&admin, &admin);
@@ -63,7 +59,7 @@ fn initialize_succeeds() {
 #[test]
 #[should_panic]
 fn initialize_twice_panics() {
-    let (env, admin, client) = setup();
+    let (_env, admin, client) = setup();
     client.initialize(&admin, &admin);
 }
 
@@ -237,7 +233,7 @@ fn migrate_preserves_existing_data() {
 
 #[test]
 fn migrate_with_empty_registry() {
-    let (_, admin, client) = setup();
+    let (_, _admin, client) = setup();
     // Registry is empty after fresh setup — migration should still be callable
     // (though it panics because we're already at latest version)
     let assets = client.get_all_assets();
@@ -283,7 +279,7 @@ fn setup_with_id() -> (Env, Address, Address, AssetFactoryClient<'static>) {
     let env = Env::default();
     env.mock_all_auths();
     let admin = Address::generate(&env);
-    let contract_id = env.register_contract(None, AssetFactory);
+    let contract_id = env.register(AssetFactory, ());
     let client = AssetFactoryClient::new(&env, &contract_id);
     client.initialize(&admin, &admin);
     let client: AssetFactoryClient<'static> = unsafe { core::mem::transmute(client) };
@@ -420,7 +416,14 @@ fn query_assets_returns_an_empty_page_for_an_empty_registry() {
 #[test]
 fn query_assets_returns_every_asset_without_filters() {
     let (env, _, contract_id, client) = setup_with_id();
-    seed_asset(&env, &contract_id, "AAA", AssetClass::RealEstate, 100, false);
+    seed_asset(
+        &env,
+        &contract_id,
+        "AAA",
+        AssetClass::RealEstate,
+        100,
+        false,
+    );
     seed_asset(&env, &contract_id, "BBB", AssetClass::Commodity, 200, true);
 
     let page = client.query_assets(&no_filter(&env), &20u32);
@@ -434,7 +437,14 @@ fn query_assets_returns_every_asset_without_filters() {
 #[test]
 fn query_assets_filters_by_asset_class() {
     let (env, _, contract_id, client) = setup_with_id();
-    seed_asset(&env, &contract_id, "AAA", AssetClass::RealEstate, 100, false);
+    seed_asset(
+        &env,
+        &contract_id,
+        "AAA",
+        AssetClass::RealEstate,
+        100,
+        false,
+    );
     seed_asset(&env, &contract_id, "BBB", AssetClass::Commodity, 200, false);
 
     let mut filter = no_filter(&env);
@@ -449,7 +459,14 @@ fn query_assets_filters_by_asset_class() {
 #[test]
 fn query_assets_filters_by_pause_state() {
     let (env, _, contract_id, client) = setup_with_id();
-    seed_asset(&env, &contract_id, "AAA", AssetClass::RealEstate, 100, false);
+    seed_asset(
+        &env,
+        &contract_id,
+        "AAA",
+        AssetClass::RealEstate,
+        100,
+        false,
+    );
     seed_asset(&env, &contract_id, "BBB", AssetClass::RealEstate, 200, true);
 
     let mut filter = no_filter(&env);
@@ -464,9 +481,30 @@ fn query_assets_filters_by_pause_state() {
 #[test]
 fn query_assets_filters_by_creation_window() {
     let (env, _, contract_id, client) = setup_with_id();
-    seed_asset(&env, &contract_id, "AAA", AssetClass::RealEstate, 100, false);
-    seed_asset(&env, &contract_id, "BBB", AssetClass::RealEstate, 200, false);
-    seed_asset(&env, &contract_id, "CCC", AssetClass::RealEstate, 300, false);
+    seed_asset(
+        &env,
+        &contract_id,
+        "AAA",
+        AssetClass::RealEstate,
+        100,
+        false,
+    );
+    seed_asset(
+        &env,
+        &contract_id,
+        "BBB",
+        AssetClass::RealEstate,
+        200,
+        false,
+    );
+    seed_asset(
+        &env,
+        &contract_id,
+        "CCC",
+        AssetClass::RealEstate,
+        300,
+        false,
+    );
 
     let mut filter = no_filter(&env);
     filter.by_created_at = true;
@@ -481,9 +519,30 @@ fn query_assets_filters_by_creation_window() {
 #[test]
 fn query_assets_paginates_with_the_cursor() {
     let (env, _, contract_id, client) = setup_with_id();
-    seed_asset(&env, &contract_id, "AAA", AssetClass::RealEstate, 100, false);
-    seed_asset(&env, &contract_id, "BBB", AssetClass::RealEstate, 200, false);
-    seed_asset(&env, &contract_id, "CCC", AssetClass::RealEstate, 300, false);
+    seed_asset(
+        &env,
+        &contract_id,
+        "AAA",
+        AssetClass::RealEstate,
+        100,
+        false,
+    );
+    seed_asset(
+        &env,
+        &contract_id,
+        "BBB",
+        AssetClass::RealEstate,
+        200,
+        false,
+    );
+    seed_asset(
+        &env,
+        &contract_id,
+        "CCC",
+        AssetClass::RealEstate,
+        300,
+        false,
+    );
 
     let first = client.query_assets(&no_filter(&env), &2u32);
     assert_eq!(first.assets.len(), 2);
@@ -497,7 +556,10 @@ fn query_assets_paginates_with_the_cursor() {
     let second = client.query_assets(&filter, &2u32);
     assert_eq!(second.assets.len(), 1);
     assert!(!second.has_more);
-    assert_eq!(second.assets.get(0).unwrap().symbol, Symbol::new(&env, "CCC"));
+    assert_eq!(
+        second.assets.get(0).unwrap().symbol,
+        Symbol::new(&env, "CCC")
+    );
 }
 
 #[test]

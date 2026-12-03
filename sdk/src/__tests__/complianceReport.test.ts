@@ -8,7 +8,7 @@
  * mapping, filtering, pagination and CSV serialisation on top of it.
  */
 
-jest.mock('stellar-sdk', () => ({
+jest.mock('@stellar/stellar-sdk', () => ({
   Server: jest.fn(),
   TransactionBuilder: jest.fn(),
   Networks: { TESTNET: 'Test SDF Network ; September 2015' },

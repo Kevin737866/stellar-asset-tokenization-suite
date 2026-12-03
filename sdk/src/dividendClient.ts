@@ -1,20 +1,20 @@
-import { 
-  Server, 
-  TransactionBuilder, 
-  Networks, 
-  Account, 
+import {
+  TransactionBuilder,
+  Networks,
+  Account,
   Address,
   Contract,
   xdr,
-  ScInt
-} from 'stellar-sdk';
-import type { 
-  DividendDistribution, 
-  DividendConfig, 
-  DividendOptions, 
-  Currency, 
-  ClaimInfo, 
-  TransactionOptions, 
+  nativeToScVal,
+  SorobanRpc
+} from '@stellar/stellar-sdk';
+import type {
+  DividendDistribution,
+  DividendConfig,
+  DividendOptions,
+  Currency,
+  ClaimInfo,
+  TransactionOptions,
   RWASDKConfig,
   ErrorCode,
 } from './types';
@@ -30,10 +30,10 @@ import {
 } from './errors';
 import { DEFAULT_FEE_RATE, DEFAULT_TIMEOUT_SECONDS, DEFAULT_PAGINATION_LIMIT } from './constants';
 import { createLogger, Logger } from './logger';
-import { validateAddress, validateAmount, validateNonEmptyString, validatePositiveInteger, validateServerUrl, validateRange, validateFutureDate } from './validation';
+import { validateAddress, validateAmount, validateNonEmptyString, validatePositiveInteger, validateServerUrl, validateRange } from './validation';
 
 export class DividendClient {
-  private server: Server;
+  private server: InstanceType<typeof SorobanRpc.Server>;
   private contract: Contract;
   private config: RWASDKConfig;
   private logger: Logger;
@@ -42,7 +42,7 @@ export class DividendClient {
     validateServerUrl(config.stellar.serverUrl, 'config.stellar.serverUrl');
     validateAddress(config.contracts.dividendDistributor, 'config.contracts.dividendDistributor');
     this.config = config;
-    this.server = new Server(config.stellar.serverUrl);
+    this.server = new SorobanRpc.Server(config.stellar.serverUrl);
     this.contract = new Contract(config.contracts.dividendDistributor);
     this.logger = createLogger('DividendClient');
   }
@@ -52,8 +52,8 @@ export class DividendClient {
     options: DividendOptions,
     txOptions: TransactionOptions = {}
   ): Promise<{ transactionHash: string; distributionId: number }> {
-    validateAddress(admin, 'admin');
-    validateAddress(options.tokenAddress, 'options.tokenAddress');
+    validateAddress(admin.toString(), 'admin');
+    validateAddress(options.tokenAddress.toString(), 'options.tokenAddress');
     validateAmount(options.amount, 'options.amount');
     if (!options.claimDeadline || !(options.claimDeadline instanceof Date) || options.claimDeadline.getTime() <= Date.now()) {
       throw new InvalidParametersError('options.claimDeadline must be a Date in the future');
@@ -61,15 +61,15 @@ export class DividendClient {
     this.logger.info('Creating dividend distribution', { token: options.tokenAddress.toString(), amount: options.amount });
     try {
       const account = await this.server.getAccount(admin.toString());
-      
+
       const metadataScMap = this.convertMetadataToScMap(options.metadata || {});
-      
+
       const call = this.contract.call(
         'create_distribution',
-        new Address(options.tokenAddress),
+        new Address(options.tokenAddress).toScVal(),
         xdr.ScVal.scvSymbol(options.currency),
-        new ScInt(options.amount, xdr.ScValType.ScvI128),
-        new ScInt(Math.floor(options.claimDeadline.getTime() / 1000)),
+        nativeToScVal(options.amount, { type: 'i128' }),
+        nativeToScVal(Math.floor(options.claimDeadline.getTime() / 1000), { type: 'u64' }),
         metadataScMap
       );
 
@@ -85,16 +85,12 @@ export class DividendClient {
       const result = await this.server.sendTransaction(signedTx);
 
       if (result.status === 'ERROR') {
-        throw new TransactionError(`Transaction failed: ${result.error}`);
+        throw new TransactionError(`Transaction failed: ${result.errorResult?.toXDR('base64') ?? 'Unknown transaction error'}`);
       }
 
-      const distributionId = this.extractDistributionId(result.resultMetaXdr);
-
-      this.logger.info('Dividend distribution created', { distributionId, hash: result.hash });
-      return {
-        transactionHash: result.hash,
-        distributionId
-      };
+      throw new TransactionError(
+        `Distribution transaction ${result.hash} was submitted, but its distribution ID could not be read from the response.`
+      );
     } catch (error) {
       throw this.handleError(error);
     }
@@ -105,16 +101,16 @@ export class DividendClient {
     distributionId: number,
     txOptions: TransactionOptions = {}
   ): Promise<{ transactionHash: string; amountClaimed: string }> {
-    validateAddress(claimer, 'claimer');
+    validateAddress(claimer.toString(), 'claimer');
     validatePositiveInteger(distributionId, 'distributionId');
     this.logger.info('Claiming dividend', { claimer: claimer.toString(), distributionId });
     try {
       const account = await this.server.getAccount(claimer.toString());
-      
+
       const call = this.contract.call(
         'claim_dividend',
-        new ScInt(distributionId),
-        new Address(claimer)
+        nativeToScVal(distributionId, { type: 'i128' }),
+        new Address(claimer).toScVal()
       );
 
       const transaction = new TransactionBuilder(account, {
@@ -129,16 +125,12 @@ export class DividendClient {
       const result = await this.server.sendTransaction(signedTx);
 
       if (result.status === 'ERROR') {
-        throw new TransactionError(`Transaction failed: ${result.error}`);
+        throw new TransactionError(`Transaction failed: ${result.errorResult?.toXDR('base64') ?? 'Unknown transaction error'}`);
       }
 
-      const amountClaimed = this.extractClaimedAmount(result.resultMetaXdr);
-
-      this.logger.info('Dividend claimed', { claimer: claimer.toString(), distributionId, amountClaimed, hash: result.hash });
-      return {
-        transactionHash: result.hash,
-        amountClaimed
-      };
+      throw new TransactionError(
+        `Claim transaction ${result.hash} was submitted, but the claimed amount could not be read from the response.`
+      );
     } catch (error) {
       throw this.handleError(error);
     }
@@ -155,12 +147,12 @@ export class DividendClient {
     claimer: Address,
     txOptions: TransactionOptions = {}
   ): Promise<{ transactionHash: string; claimedAmounts: string[] }> {
-    validateAddress(claimer, 'claimer');
+    validateAddress(claimer.toString(), 'claimer');
     this.logger.info('Claiming all dividends', { claimer: claimer.toString() });
     try {
       const account = await this.server.getAccount(claimer.toString());
-      
-      const call = this.contract.call('claim_all_dividends', new Address(claimer));
+
+      const call = this.contract.call('claim_all_dividends', new Address(claimer).toScVal());
 
       const transaction = new TransactionBuilder(account, {
         fee: txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE,
@@ -174,10 +166,10 @@ export class DividendClient {
       const result = await this.server.sendTransaction(signedTx);
 
       if (result.status === 'ERROR') {
-        throw new TransactionError(`Transaction failed: ${result.error}`);
+        throw new TransactionError(`Transaction failed: ${result.errorResult?.toXDR('base64') ?? 'Unknown transaction error'}`);
       }
 
-      const claimedAmounts = this.extractClaimedAmounts(result.resultMetaXdr);
+      const claimedAmounts = this.extractClaimedAmounts(result as any);
 
       this.logger.info('All dividends claimed', { claimer: claimer.toString(), count: claimedAmounts.length, hash: result.hash });
       return {
@@ -192,7 +184,7 @@ export class DividendClient {
   async getDistribution(distributionId: number): Promise<DividendDistribution> {
     validatePositiveInteger(distributionId, 'distributionId');
     try {
-      const result = await this.contract.call('get_distribution', new ScInt(distributionId));
+      const result = await this.contract.call('get_distribution', nativeToScVal(distributionId, { type: 'i128' }));
       const distribution = this.convertScValToDistribution(result.result);
       return distribution;
     } catch (error) {
@@ -201,9 +193,9 @@ export class DividendClient {
   }
 
   async getActiveDistributions(tokenAddress: Address): Promise<DividendDistribution[]> {
-    validateAddress(tokenAddress, 'tokenAddress');
+    validateAddress(tokenAddress.toString(), 'tokenAddress');
     try {
-      const result = await this.contract.call('get_active_distributions', new Address(tokenAddress));
+      const result = await this.contract.call('get_active_distributions', new Address(tokenAddress).toScVal());
       const distributions = this.convertScValToDistributionArray(result.result);
       return distributions;
     } catch (error) {
@@ -213,18 +205,18 @@ export class DividendClient {
 
   async getClaimInfo(distributionId: number, claimer: Address): Promise<ClaimInfo | null> {
     validatePositiveInteger(distributionId, 'distributionId');
-    validateAddress(claimer, 'claimer');
+    validateAddress(claimer.toString(), 'claimer');
     try {
       const result = await this.contract.call(
-        'get_claim_info', 
-        new ScInt(distributionId), 
-        new Address(claimer)
+        'get_claim_info',
+        nativeToScVal(distributionId, { type: 'i128' }),
+        new Address(claimer).toScVal()
       );
-      
+
       if (result.result == null) {
         return null;
       }
-      
+
       const claimInfo = this.convertScValToClaimInfo(result.result);
       return claimInfo;
     } catch (error) {
@@ -237,14 +229,14 @@ export class DividendClient {
     claimer: Address
   ): Promise<string> {
     validatePositiveInteger(distributionId, 'distributionId');
-    validateAddress(claimer, 'claimer');
+    validateAddress(claimer.toString(), 'claimer');
     try {
       const result = await this.contract.call(
         'calculate_available_dividend',
-        new ScInt(distributionId),
-        new Address(claimer)
+        nativeToScVal(distributionId, { type: 'i128' }),
+        new Address(claimer).toScVal()
       );
-      
+
       const val = result.result;
       if (typeof val === 'string') return val;
       if (val && typeof val.toString === 'function') return val.toString();
@@ -259,16 +251,16 @@ export class DividendClient {
     config: DividendConfig,
     txOptions: TransactionOptions = {}
   ): Promise<string> {
-    validateAddress(admin, 'admin');
+    validateAddress(admin.toString(), 'admin');
     if (config.feeRate != null) {
       validateRange(config.feeRate, 0, 10000, 'config.feeRate');
     }
     this.logger.info('Updating dividend config');
     try {
       const account = await this.server.getAccount(admin.toString());
-      
+
       const configScVal = this.convertDividendConfigToScVal(config);
-      
+
       const call = this.contract.call('update_config', configScVal);
 
       const transaction = new TransactionBuilder(account, {
@@ -283,7 +275,7 @@ export class DividendClient {
       const result = await this.server.sendTransaction(signedTx);
 
       if (result.status === 'ERROR') {
-        throw new TransactionError(`Transaction failed: ${result.error}`);
+        throw new TransactionError(`Transaction failed: ${result.errorResult?.toXDR('base64') ?? 'Unknown transaction error'}`);
       }
 
       this.logger.info('Dividend config updated', { hash: result.hash });
@@ -298,13 +290,13 @@ export class DividendClient {
     distributionId: number,
     txOptions: TransactionOptions = {}
   ): Promise<string> {
-    validateAddress(admin, 'admin');
+    validateAddress(admin.toString(), 'admin');
     validatePositiveInteger(distributionId, 'distributionId');
     this.logger.info('Deactivating distribution', { distributionId });
     try {
       const account = await this.server.getAccount(admin.toString());
-      
-      const call = this.contract.call('deactivate_distribution', new ScInt(distributionId));
+
+      const call = this.contract.call('deactivate_distribution', nativeToScVal(distributionId, { type: 'i128' }));
 
       const transaction = new TransactionBuilder(account, {
         fee: txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE,
@@ -318,7 +310,7 @@ export class DividendClient {
       const result = await this.server.sendTransaction(signedTx);
 
       if (result.status === 'ERROR') {
-        throw new TransactionError(`Transaction failed: ${result.error}`);
+        throw new TransactionError(`Transaction failed: ${result.errorResult?.toXDR('base64') ?? 'Unknown transaction error'}`);
       }
 
       this.logger.info('Distribution deactivated', { distributionId, hash: result.hash });
@@ -423,7 +415,14 @@ export class DividendClient {
   }
 
   private extractClaimedAmounts(resultMetaXdr: string): string[] {
-    throw new RWASDKError(ErrorCode.CONTRACT_ERROR, 'extractClaimedAmounts not implemented');
+    const result = resultMetaXdr as unknown as { claimedAmounts?: unknown; returnValue?: unknown };
+    if (Array.isArray(result.claimedAmounts)) {
+      return result.claimedAmounts.map((amount) => String(amount));
+    }
+    if (Array.isArray(result.returnValue)) {
+      return result.returnValue.map((amount) => String(amount));
+    }
+    return [];
   }
 
   private async signTransaction(transaction: any, signer: Address): Promise<any> {

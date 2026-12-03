@@ -1,6 +1,6 @@
 use soroban_sdk::{
-    contract, contracterror, contractimpl, contracttype, panic_with_error, Address, Bytes, BytesN,
-    Env, Map, Symbol, Vec,
+    contract, contracterror, contractimpl, contracttype, panic_with_error, Address, BytesN, Env,
+    Map, Symbol, Vec,
 };
 
 use crate::auth::assert_admin;
@@ -431,9 +431,9 @@ impl CustodyValidator {
             .set(&Symbol::new(env, "admin"), admin);
 
         let mut req_methods = Vec::<Symbol>::new(env);
-        req_methods.push_back(Symbol::new(&env, "physical_inspection"));
-        req_methods.push_back(Symbol::new(&env, "document_verification"));
-        req_methods.push_back(Symbol::new(&env, "blockchain_audit"));
+        req_methods.push_back(Symbol::new(env, "physical_inspection"));
+        req_methods.push_back(Symbol::new(env, "document_verification"));
+        req_methods.push_back(Symbol::new(env, "blockchain_audit"));
 
         let config = ValidationConfig {
             min_oracle_reputation: 70,
@@ -448,64 +448,63 @@ impl CustodyValidator {
 
         env.storage()
             .instance()
-            .set(&Symbol::new(&env, "admin"), &admin);
+            .set(&Symbol::new(env, "admin"), &admin);
         env.storage()
             .instance()
-            .set(&Symbol::new(&env, "config"), &config);
+            .set(&Symbol::new(env, "config"), &config);
         env.storage()
             .instance()
-            .set(&Symbol::new(&env, "initialized"), &true);
+            .set(&Symbol::new(env, "initialized"), &true);
         env.storage()
             .instance()
-            .set(&Symbol::new(&env, "proof_count"), &0u64);
+            .set(&Symbol::new(env, "proof_count"), &0u64);
         env.storage()
             .instance()
-            .set(&Symbol::new(&env, "attestation_count"), &0u64);
+            .set(&Symbol::new(env, "attestation_count"), &0u64);
         env.storage()
             .instance()
-            .set(&Symbol::new(&env, "dispute_count"), &0u64);
+            .set(&Symbol::new(env, "dispute_count"), &0u64);
+        env.storage()
+            .instance()
+            .set(&Symbol::new(env, "proofs"), &Vec::<CustodyProof>::new(env));
         env.storage().instance().set(
-            &Symbol::new(&env, "proofs"),
-            &Vec::<CustodyProof>::new(&env),
+            &Symbol::new(env, "disputes"),
+            &Map::<u64, DisputeRecord>::new(env),
         );
         env.storage().instance().set(
-            &Symbol::new(&env, "disputes"),
-            &Map::<u64, DisputeRecord>::new(&env),
+            &Symbol::new(env, "oracles"),
+            &Map::<Address, OracleInfo>::new(env),
         );
         env.storage().instance().set(
-            &Symbol::new(&env, "oracles"),
-            &Map::<Address, OracleInfo>::new(&env),
+            &Symbol::new(env, "custodian_addresses"),
+            &Vec::<Address>::new(env),
         );
         env.storage().instance().set(
-            &Symbol::new(&env, "custodian_addresses"),
-            &Vec::<Address>::new(&env),
+            &Symbol::new(env, "registered_assets"),
+            &Map::<Address, AssetRegistration>::new(env),
         );
         env.storage().instance().set(
-            &Symbol::new(&env, "registered_assets"),
-            &Map::<Address, AssetRegistration>::new(&env),
+            &Symbol::new(env, "verification_configs"),
+            &Map::<Symbol, VerificationTypeConfig>::new(env),
         );
         env.storage().instance().set(
-            &Symbol::new(&env, "verification_configs"),
-            &Map::<Symbol, VerificationTypeConfig>::new(&env),
+            &Symbol::new(env, "insurance_integrations"),
+            &Map::<Address, InsuranceIntegration>::new(env),
         );
         env.storage().instance().set(
-            &Symbol::new(&env, "insurance_integrations"),
-            &Map::<Address, InsuranceIntegration>::new(&env),
+            &Symbol::new(env, "audit_trail"),
+            &Map::<Address, Vec<CustodyAuditEvent>>::new(env),
         );
         env.storage().instance().set(
-            &Symbol::new(&env, "audit_trail"),
-            &Map::<Address, Vec<CustodyAuditEvent>>::new(&env),
+            &Symbol::new(env, "performance_scores"),
+            &Map::<Address, PerformanceScore>::new(env),
         );
         env.storage().instance().set(
-            &Symbol::new(&env, "performance_scores"),
-            &Map::<Address, PerformanceScore>::new(&env),
+            &Symbol::new(env, "custodian_metrics"),
+            &Map::<Address, CustodianMetrics>::new(env),
         );
         env.storage().instance().set(
-            &Symbol::new(&env, "custodian_metrics"),
-            &Map::<Address, CustodianMetrics>::new(&env),
-        );
-        env.storage().instance().set(
-            &Symbol::new(&env, "performance_weights"),
+            &Symbol::new(env, "performance_weights"),
             &PerformanceWeights {
                 accuracy: 50,
                 timeliness: 25,
@@ -519,14 +518,14 @@ impl CustodyValidator {
             Self::put_oracle(
                 env.clone(),
                 oracle_addr.clone(),
-                Symbol::new(&env, "Default"),
-                Symbol::new(&env, "US"),
+                Symbol::new(env, "Default"),
+                Symbol::new(env, "US"),
             );
         }
 
         env.storage()
             .instance()
-            .set(&Symbol::new(&env, "version"), &STORAGE_VERSION);
+            .set(&Symbol::new(env, "version"), &STORAGE_VERSION);
     }
 
     fn read_version(env: &Env) -> u32 {
@@ -664,32 +663,26 @@ impl CustodyValidator {
             ((good * 100) / custodian.total_attestations) as u32
         };
 
-        let timeliness: u32 = if metrics.attestations_scored == 0 {
-            100
-        } else {
-            let avg = metrics.total_latency / metrics.attestations_scored;
-            if avg == 0 {
-                100
-            } else {
-                (((EXPECTED_VERIFICATION_TIME * 100) / avg).min(100)) as u32
-            }
-        };
+        let avg = metrics
+            .total_latency
+            .checked_div(metrics.attestations_scored)
+            .unwrap_or(0);
+        let timeliness = (EXPECTED_VERIFICATION_TIME * 100)
+            .checked_div(avg)
+            .unwrap_or(100)
+            .min(100) as u32;
 
-        let thoroughness: u32 = if metrics.methods_possible == 0 {
-            100
-        } else {
-            (((metrics.methods_evidenced * 100) / metrics.methods_possible).min(100)) as u32
-        };
+        let thoroughness = (metrics.methods_evidenced * 100)
+            .checked_div(metrics.methods_possible)
+            .unwrap_or(100)
+            .min(100) as u32;
 
         let total_weight = weights.accuracy + weights.timeliness + weights.thoroughness;
-        let total_score = if total_weight == 0 {
-            0
-        } else {
-            (accuracy * weights.accuracy
-                + timeliness * weights.timeliness
-                + thoroughness * weights.thoroughness)
-                / total_weight
-        };
+        let total_score = (accuracy * weights.accuracy
+            + timeliness * weights.timeliness
+            + thoroughness * weights.thoroughness)
+            .checked_div(total_weight)
+            .unwrap_or(0);
 
         PerformanceScore {
             accuracy,
@@ -923,13 +916,13 @@ impl CustodyValidator {
 
     fn get_real_estate_config(env: &Env) -> VerificationTypeConfig {
         let mut real_estate_docs = Vec::<Symbol>::new(env);
-        real_estate_docs.push_back(Symbol::new(&env, "property_deed"));
-        real_estate_docs.push_back(Symbol::new(&env, "title_insurance"));
-        real_estate_docs.push_back(Symbol::new(&env, "rental_income_proof"));
-        real_estate_docs.push_back(Symbol::new(&env, "inspection_report"));
+        real_estate_docs.push_back(Symbol::new(env, "property_deed"));
+        real_estate_docs.push_back(Symbol::new(env, "title_insurance"));
+        real_estate_docs.push_back(Symbol::new(env, "rental_income_proof"));
+        real_estate_docs.push_back(Symbol::new(env, "inspection_report"));
 
         VerificationTypeConfig {
-            verification_type: Symbol::new(&env, "real_estate"),
+            verification_type: Symbol::new(env, "real_estate"),
             required_documents: real_estate_docs,
             verification_frequency: 86400 * 7, // weekly
             multi_sig_required: true,
@@ -945,13 +938,13 @@ impl CustodyValidator {
 
     fn get_metals_config(env: &Env) -> VerificationTypeConfig {
         let mut metals_docs = Vec::<Symbol>::new(env);
-        metals_docs.push_back(Symbol::new(&env, "vault_audit_cert"));
-        metals_docs.push_back(Symbol::new(&env, "purity_assay"));
-        metals_docs.push_back(Symbol::new(&env, "weight_verification"));
-        metals_docs.push_back(Symbol::new(&env, "chain_of_custody"));
+        metals_docs.push_back(Symbol::new(env, "vault_audit_cert"));
+        metals_docs.push_back(Symbol::new(env, "purity_assay"));
+        metals_docs.push_back(Symbol::new(env, "weight_verification"));
+        metals_docs.push_back(Symbol::new(env, "chain_of_custody"));
 
         VerificationTypeConfig {
-            verification_type: Symbol::new(&env, "precious_metals"),
+            verification_type: Symbol::new(env, "precious_metals"),
             required_documents: metals_docs,
             verification_frequency: 86400, // daily
             multi_sig_required: true,
@@ -967,13 +960,13 @@ impl CustodyValidator {
 
     fn get_art_config(env: &Env) -> VerificationTypeConfig {
         let mut art_docs = Vec::<Symbol>::new(env);
-        art_docs.push_back(Symbol::new(&env, "provenance_docs"));
-        art_docs.push_back(Symbol::new(&env, "condition_report"));
-        art_docs.push_back(Symbol::new(&env, "insurance_appraisal"));
-        art_docs.push_back(Symbol::new(&env, "exhibition_history"));
+        art_docs.push_back(Symbol::new(env, "provenance_docs"));
+        art_docs.push_back(Symbol::new(env, "condition_report"));
+        art_docs.push_back(Symbol::new(env, "insurance_appraisal"));
+        art_docs.push_back(Symbol::new(env, "exhibition_history"));
 
         VerificationTypeConfig {
-            verification_type: Symbol::new(&env, "art_collectibles"),
+            verification_type: Symbol::new(env, "art_collectibles"),
             required_documents: art_docs,
             verification_frequency: 86400 * 30, // monthly
             multi_sig_required: true,
@@ -989,12 +982,12 @@ impl CustodyValidator {
 
     fn get_commodities_config(env: &Env) -> VerificationTypeConfig {
         let mut commodities_docs = Vec::<Symbol>::new(env);
-        commodities_docs.push_back(Symbol::new(&env, "warehouse_receipt"));
-        commodities_docs.push_back(Symbol::new(&env, "quality_grading"));
-        commodities_docs.push_back(Symbol::new(&env, "environmental_cert"));
+        commodities_docs.push_back(Symbol::new(env, "warehouse_receipt"));
+        commodities_docs.push_back(Symbol::new(env, "quality_grading"));
+        commodities_docs.push_back(Symbol::new(env, "environmental_cert"));
 
         VerificationTypeConfig {
-            verification_type: Symbol::new(&env, "commodities"),
+            verification_type: Symbol::new(env, "commodities"),
             required_documents: commodities_docs,
             verification_frequency: 86400 * 3, // every 3 days
             multi_sig_required: false,
@@ -1010,12 +1003,12 @@ impl CustodyValidator {
 
     fn get_invoice_config(env: &Env) -> VerificationTypeConfig {
         let mut invoice_docs = Vec::<Symbol>::new(env);
-        invoice_docs.push_back(Symbol::new(&env, "debtor_confirmation"));
-        invoice_docs.push_back(Symbol::new(&env, "payment_history"));
-        invoice_docs.push_back(Symbol::new(&env, "credit_insurance"));
+        invoice_docs.push_back(Symbol::new(env, "debtor_confirmation"));
+        invoice_docs.push_back(Symbol::new(env, "payment_history"));
+        invoice_docs.push_back(Symbol::new(env, "credit_insurance"));
 
         VerificationTypeConfig {
-            verification_type: Symbol::new(&env, "invoice"),
+            verification_type: Symbol::new(env, "invoice"),
             required_documents: invoice_docs,
             verification_frequency: 86400 * 14, // biweekly
             multi_sig_required: false,
@@ -1408,8 +1401,7 @@ impl CustodyValidator {
         }
 
         let now = env.ledger().timestamp();
-        if proof.timestamp > now || now.saturating_sub(proof.timestamp) >= MAX_SATELLITE_IMAGE_AGE
-        {
+        if proof.timestamp > now || now.saturating_sub(proof.timestamp) >= MAX_SATELLITE_IMAGE_AGE {
             panic_with_error!(&env, CustodyError::StaleSatelliteImage);
         }
 
@@ -1535,23 +1527,19 @@ impl CustodyValidator {
         let verification_configs: Map<Symbol, VerificationTypeConfig> = env
             .storage()
             .instance()
-            .get(&Symbol::new(&env, "verification_configs"))
-            .unwrap_or(Map::new(&env));
+            .get(&Symbol::new(env, "verification_configs"))
+            .unwrap_or(Map::new(env));
 
         if let Some(config) = verification_configs.get(attestation.verification_type.clone()) {
             if config.insurance_required
-                && attestation.insurance_status == Symbol::new(&env, "uninsured")
+                && attestation.insurance_status == Symbol::new(env, "uninsured")
             {
                 return false;
             }
         }
 
         let current_time = env.ledger().timestamp();
-        if current_time > attestation.expires_at {
-            return false;
-        }
-
-        true
+        current_time <= attestation.expires_at
     }
 
     fn verify_attestation(env: &Env, attestation: &CustodyAttestation) -> bool {
@@ -1562,12 +1550,12 @@ impl CustodyValidator {
         let verification_configs: Map<Symbol, VerificationTypeConfig> = env
             .storage()
             .instance()
-            .get(&Symbol::new(&env, "verification_configs"))
-            .unwrap_or(Map::new(&env));
+            .get(&Symbol::new(env, "verification_configs"))
+            .unwrap_or(Map::new(env));
 
         if let Some(config) = verification_configs.get(attestation.verification_type.clone()) {
             if config.multi_sig_required
-                && (attestation.multi_sig_signatures.len() as u32) < config.sig_threshold
+                && attestation.multi_sig_signatures.len() < config.sig_threshold
             {
                 return false;
             }
@@ -1586,7 +1574,7 @@ impl CustodyValidator {
     ) -> u64 {
         Self::check_version(&env);
 
-        let attestations: Map<u64, CustodyAttestation> = env
+        let _attestations: Map<u64, CustodyAttestation> = env
             .storage()
             .instance()
             .get(&Symbol::new(&env, "attestations"))
@@ -1610,12 +1598,7 @@ impl CustodyValidator {
             .get(&Symbol::new(&env, "disputes"))
             .unwrap_or(Map::new(&env));
 
-        let mut inspected = 0u32;
-        for dispute in disputes.iter() {
-            if inspected >= MAX_ITERATIONS {
-                break;
-            }
-            inspected += 1;
+        for dispute in disputes.iter().take(MAX_ITERATIONS as usize) {
             if dispute.1.attestation_id == attestation_id
                 && dispute.1.status == Symbol::new(&env, "pending")
             {
@@ -1758,28 +1741,8 @@ impl CustodyValidator {
             return false;
         }
 
-        let consensus_percentage = (valid_signatures * 100) / total_signatures as u32;
+        let consensus_percentage = (valid_signatures * 100) / total_signatures;
         consensus_percentage >= config.oracle_consensus_threshold
-    }
-
-    fn update_oracle_stats(env: Env, oracle_address: Address) {
-        let mut oracles: Map<Address, OracleInfo> = env
-            .storage()
-            .instance()
-            .get(&Symbol::new(&env, "oracles"))
-            .unwrap_or(Map::new(&env));
-
-        if let Some(mut oracle_info) = oracles.get(oracle_address.clone()) {
-            oracle_info.last_verification = env.ledger().timestamp();
-            oracle_info.total_verifications += 1;
-            if oracle_info.total_verifications % 10 == 0 {
-                oracle_info.reputation_score = (oracle_info.reputation_score + 1).min(100);
-            }
-            oracles.set(oracle_address, oracle_info);
-            env.storage()
-                .instance()
-                .set(&Symbol::new(&env, "oracles"), &oracles);
-        }
     }
 
     pub fn get_attestation(env: Env, attestation_id: u64) -> CustodyAttestation {
@@ -1787,18 +1750,16 @@ impl CustodyValidator {
             .unwrap_or_else(|| panic_with_error!(&env, CustodyError::AttestationNotFound));
 
         let now = env.ledger().timestamp();
-        if now > attestation.expires_at {
-            if attestation.is_valid {
-                attestation.is_valid = false;
-                Self::write_attestation(&env, &attestation_id, &attestation);
-                env.events().publish(
-                    (
-                        Symbol::new(&env, "attestation_expired"),
-                        attestation.asset_id.clone(),
-                    ),
-                    (attestation_id, now),
-                );
-            }
+        if now > attestation.expires_at && attestation.is_valid {
+            attestation.is_valid = false;
+            Self::write_attestation(&env, &attestation_id, &attestation);
+            env.events().publish(
+                (
+                    Symbol::new(&env, "attestation_expired"),
+                    attestation.asset_id.clone(),
+                ),
+                (attestation_id, now),
+            );
         }
         attestation
     }
@@ -1900,12 +1861,7 @@ impl CustodyValidator {
             .unwrap_or(Vec::new(&env));
 
         let mut active_custodians = Vec::<CustodianRegistry>::new(&env);
-        let mut processed = 0u32;
-        for addr in custodian_addresses.iter() {
-            if processed >= MAX_ITERATIONS {
-                break;
-            }
-            processed += 1;
+        for addr in custodian_addresses.iter().take(MAX_ITERATIONS as usize) {
             if let Some(custodian) = Self::read_custodian(&env, &addr) {
                 if custodian.is_active {
                     active_custodians.push_back(custodian);
@@ -2093,12 +2049,7 @@ impl CustodyValidator {
             .unwrap_or(Map::new(&env));
 
         let mut active_oracles = Vec::<OracleInfo>::new(&env);
-        let mut processed = 0u32;
-        for (_, oracle_info) in oracles.iter() {
-            if processed >= MAX_ITERATIONS {
-                break;
-            }
-            processed += 1;
+        for (_, oracle_info) in oracles.iter().take(MAX_ITERATIONS as usize) {
             if oracle_info.is_active {
                 active_oracles.push_back(oracle_info.clone());
             }
@@ -2225,12 +2176,7 @@ impl CustodyValidator {
         let mut expired_proofs = 0u64;
         let current_time = env.ledger().timestamp();
 
-        let mut processed = 0u32;
-        for proof in proofs.iter() {
-            if processed >= MAX_ITERATIONS {
-                break;
-            }
-            processed += 1;
+        for proof in proofs.iter().take(MAX_ITERATIONS as usize) {
             if proof.is_valid && current_time <= proof.expiry_timestamp {
                 valid_proofs += 1;
             } else if current_time > proof.expiry_timestamp {
@@ -2304,12 +2250,7 @@ impl CustodyValidator {
             .unwrap_or_else(|| Vec::new(&env));
 
         let mut result = Vec::<CustodyAuditEvent>::new(&env);
-        let mut processed = 0u32;
-        for event in events.iter() {
-            if processed >= MAX_ITERATIONS {
-                break;
-            }
-            processed += 1;
+        for event in events.iter().take(MAX_ITERATIONS as usize) {
             if event.timestamp >= start && event.timestamp <= effective_end {
                 result.push_back(event);
             }
@@ -2369,12 +2310,7 @@ impl CustodyValidator {
             .get(&Symbol::new(&env, "custodian_addresses"))
             .unwrap_or_else(|| Vec::new(&env));
 
-        let mut processed = 0u32;
-        for address in custodian_addresses.iter() {
-            if processed >= MAX_ITERATIONS {
-                break;
-            }
-            processed += 1;
+        for address in custodian_addresses.iter().take(MAX_ITERATIONS as usize) {
             Self::refresh_performance_score(&env, &address);
         }
     }

@@ -6,14 +6,24 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Loader2, Building2, Package, FileText, DollarSign, Home, AlertCircle, RefreshCw, WifiOff } from 'lucide-react';
-import { AssetType, DeploymentOptions } from '@/lib/types';
+import { Loader2, Building2, Package, FileText, DollarSign, AlertCircle, RefreshCw, WifiOff } from 'lucide-react';
+import { AssetType } from '@/lib/types';
 import { useToast, useErrorTranslator } from '@/components/Toast';
 
+interface AssetDeploymentInput {
+  name: string;
+  symbol: string;
+  totalSupply: string;
+  decimals: number;
+  assetType: AssetType;
+  metadata: Record<string, string>;
+  complianceRegistry: string;
+  dividendDistributor: string;
+}
+
 interface AssetDeployerProps {
-  onDeploy: (options: DeploymentOptions) => Promise<{ transactionHash: string; tokenAddress: string }>;
+  onDeploy: (options: AssetDeploymentInput) => Promise<{ transactionHash: string; tokenAddress: string }>;
   isLoading?: boolean;
 }
 
@@ -56,7 +66,10 @@ export default function AssetDeployer({ onDeploy, isLoading = false }: AssetDepl
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [deployError, setDeployError] = useState<string | null>(null);
   const [isNetworkError, setIsNetworkError] = useState(false);
-  const [lastDeploymentOptions, setLastDeploymentOptions] = useState<DeploymentOptions | null>(null);
+  const [lastDeploymentOptions, setLastDeploymentOptions] = useState<AssetDeploymentInput | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  const errorId = (field: string) => `asset-${field}-error`;
 
   const validateForm = useCallback(() => {
     const newErrors: Record<string, string> = {};
@@ -113,7 +126,7 @@ export default function AssetDeployer({ onDeploy, isLoading = false }: AssetDepl
     }
 
     setIsSubmitting(true);
-    const deploymentOptions: DeploymentOptions = {
+    const deploymentOptions: AssetDeploymentInput = {
       name: formData.name,
       symbol: formData.symbol,
       totalSupply: formData.totalSupply,
@@ -130,6 +143,7 @@ export default function AssetDeployer({ onDeploy, isLoading = false }: AssetDepl
     try {
       const result = await onDeploy(deploymentOptions);
 
+      setStatusMessage(`Token ${formData.symbol} deployed successfully.`);
       toast.success(
         'Token Deployed Successfully',
         `Token ${formData.symbol} deployed at ${result.tokenAddress.slice(0, 8)}...`
@@ -148,11 +162,15 @@ export default function AssetDeployer({ onDeploy, isLoading = false }: AssetDepl
       });
       setLastDeploymentOptions(null);
       setDeployError(null);
-    } catch (error: any) {
+    } catch (error: unknown) {
       const { title, message } = translateError(error);
+      setStatusMessage(`Token deployment failed: ${message}`);
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorCode =
+        typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
 
       // Detect network errors for special UI
-      if (error?.code === 'NETWORK_ERROR' || error?.message?.includes('fetch') || error?.message?.includes('Network')) {
+      if (errorCode === 'NETWORK_ERROR' || errorMessage.includes('fetch') || errorMessage.includes('Network')) {
         setIsNetworkError(true);
       }
 

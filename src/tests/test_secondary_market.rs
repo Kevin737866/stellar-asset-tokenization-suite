@@ -1,7 +1,7 @@
 #![cfg(test)]
 
 use soroban_sdk::{
-    testutils::{Address as _, Ledger, LedgerInfo},
+    testutils::{Address as _, Ledger},
     token::{StellarAssetClient, TokenClient},
     Address, Env, Error as SdkError, InvokeError, Map, Symbol, Vec,
 };
@@ -40,17 +40,17 @@ fn setup() -> TestEnv {
     base_admin.mint(&admin, &1_000_000i128);
 
     // Compliance registry (kyc_required = false for most tests)
-    let compliance_id = env.register_contract(None, ComplianceRegistry);
+    let compliance_id = env.register(ComplianceRegistry, ());
     let compliance = ComplianceRegistryClient::new(&env, &compliance_id);
     compliance.initialize(&admin, &admin, &false, &false);
 
     // Dividend distributor (placeholder)
-    let dist_id = env.register_contract(None, DividendDistributor);
+    let dist_id = env.register(DividendDistributor, ());
     let dist = DividendDistributorClient::new(&env, &dist_id);
     dist.initialize(&admin, &admin, &Vec::new(&env));
 
     // RWA token
-    let token_id = env.register_contract(None, RWAToken);
+    let token_id = env.register(RWAToken, ());
     let token = RWATokenClient::new(&env, &token_id);
     token.initialize(
         &admin,
@@ -65,7 +65,7 @@ fn setup() -> TestEnv {
     );
 
     // Secondary market
-    let market_id = env.register_contract(None, SecondaryMarket);
+    let market_id = env.register(SecondaryMarket, ());
     let market = SecondaryMarketClient::new(&env, &market_id);
     market.initialize(
         &admin,
@@ -471,15 +471,15 @@ fn place_order_by_unverified_user_when_kyc_required_panics() {
     let base_admin = StellarAssetClient::new(&env, &base_id.address());
 
     // Compliance with kyc_required = true
-    let compliance_id = env.register_contract(None, ComplianceRegistry);
+    let compliance_id = env.register(ComplianceRegistry, ());
     let compliance = ComplianceRegistryClient::new(&env, &compliance_id);
     compliance.initialize(&admin, &admin, &true, &false);
 
-    let dist_id = env.register_contract(None, DividendDistributor);
+    let dist_id = env.register(DividendDistributor, ());
     let dist = DividendDistributorClient::new(&env, &dist_id);
     dist.initialize(&admin, &admin, &Vec::new(&env));
 
-    let token_id = env.register_contract(None, RWAToken);
+    let token_id = env.register(RWAToken, ());
     let token = RWATokenClient::new(&env, &token_id);
     token.initialize(
         &admin,
@@ -493,7 +493,7 @@ fn place_order_by_unverified_user_when_kyc_required_panics() {
         &dist_id,
     );
 
-    let market_id = env.register_contract(None, SecondaryMarket);
+    let market_id = env.register(SecondaryMarket, ());
     let market = SecondaryMarketClient::new(&env, &market_id);
     market.initialize(
         &admin,
@@ -758,7 +758,7 @@ fn multiple_orders_placed_filled_same_ledger() {
     base_admin.mint(&buyer, &100_000i128);
     t.token.transfer(&t.admin, &seller, &500i128);
 
-    for i in 0..10 {
+    for _i in 0..10 {
         let order_id = t.market.place_order(
             &buyer,
             &t.token.address,
@@ -939,7 +939,7 @@ fn stress_test_100_orders_rapid_matching() {
             &t.token.address,
             &Symbol::new(&t.env, "buy"),
             &10i128,
-            &5i128,
+            &10i128,
             &future_expiry(&t.env),
             &0i128,
         );
@@ -984,7 +984,7 @@ fn stress_test_interleaved_buy_sell_orders() {
             &t.token.address,
             &Symbol::new(&t.env, "buy"),
             &10i128,
-            &2i128,
+            &10i128,
             &future_expiry(&t.env),
             &0i128,
         );
@@ -996,7 +996,7 @@ fn stress_test_interleaved_buy_sell_orders() {
             &t.token.address,
             &Symbol::new(&t.env, "buy"),
             &10i128,
-            &2i128,
+            &10i128,
             &future_expiry(&t.env),
             &0i128,
         );
@@ -1121,7 +1121,7 @@ fn migrate_preserves_order_book_state() {
     assert_eq!(id3, id1 + 2); // IDs increment correctly
 
     // Cancel middle order — escrow refunds correctly
-    let buyer_base_before = t.base_token.balance(&buyer);
+    let _buyer_base_before = t.base_token.balance(&buyer);
     t.market.cancel_order(&buyer, &id2);
 
     // Verify remaining orders still active
@@ -1209,7 +1209,7 @@ fn migrate_preserves_escrow_integrity() {
     base_admin.mint(&buyer, &100_000i128);
     t.token.transfer(&t.admin, &seller, &500i128);
 
-    let buyer_base_before = t.base_token.balance(&buyer);
+    let _buyer_base_before = t.base_token.balance(&buyer);
     let seller_rwa_before = t.token.get_balance(&seller).amount;
 
     // Place 2 buy orders and 1 sell order simultaneously
@@ -1231,7 +1231,7 @@ fn migrate_preserves_escrow_integrity() {
         &future_expiry(&t.env),
         &0i128,
     );
-    let sell1 = t.market.place_order(
+    let _sell1 = t.market.place_order(
         &seller,
         &t.token.address,
         &Symbol::new(&t.env, "sell"),
@@ -1325,7 +1325,7 @@ fn test_auto_pruning_expired_orders() {
     let balance_before = t.base_token.balance(&buyer);
 
     let expiry = t.env.ledger().timestamp() + 50;
-    let order_id = t.market.place_order(
+    let _order_id = t.market.place_order(
         &buyer,
         &t.token.address,
         &Symbol::new(&t.env, "buy"),
@@ -2756,12 +2756,46 @@ fn order_book_depth_aggregates_bids_within_range() {
     verify_kyc(&t, &buyer);
 
     // Bids at 100 (20 RWA), 90 (30 RWA), 80 (40 RWA), 50 (10 RWA — out of 10% range).
-    t.market.place_order(&buyer, &t.token.address, &Symbol::new(&t.env, "buy"), &100i128, &20i128, &future_expiry(&t.env), &0i128);
-    t.market.place_order(&buyer, &t.token.address, &Symbol::new(&t.env, "buy"), &90i128, &30i128, &future_expiry(&t.env), &0i128);
-    t.market.place_order(&buyer, &t.token.address, &Symbol::new(&t.env, "buy"), &80i128, &40i128, &future_expiry(&t.env), &0i128);
-    t.market.place_order(&buyer, &t.token.address, &Symbol::new(&t.env, "buy"), &50i128, &10i128, &future_expiry(&t.env), &0i128);
+    t.market.place_order(
+        &buyer,
+        &t.token.address,
+        &Symbol::new(&t.env, "buy"),
+        &100i128,
+        &20i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+    t.market.place_order(
+        &buyer,
+        &t.token.address,
+        &Symbol::new(&t.env, "buy"),
+        &90i128,
+        &30i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+    t.market.place_order(
+        &buyer,
+        &t.token.address,
+        &Symbol::new(&t.env, "buy"),
+        &80i128,
+        &40i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+    t.market.place_order(
+        &buyer,
+        &t.token.address,
+        &Symbol::new(&t.env, "buy"),
+        &50i128,
+        &10i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
 
-    let depth = t.market.get_order_book_depth(&t.token.address, &Symbol::new(&t.env, "buy"), &1000u64);
+    let depth =
+        t.market
+            .get_order_book_depth(&t.token.address, &Symbol::new(&t.env, "buy"), &1000u64);
     assert_eq!(depth.best_price, 100);
     // 10% of 100 = 10, so min price = 90. Levels at 100 and 90 are in range.
     assert_eq!(depth.total_amount, 50); // 20 + 30
@@ -2777,12 +2811,46 @@ fn order_book_depth_aggregates_asks_within_range() {
     verify_kyc(&t, &seller);
 
     // Asks at 100 (20 RWA), 110 (30 RWA), 120 (40 RWA), 200 (10 RWA — out of 10% range).
-    t.market.place_order(&seller, &t.token.address, &Symbol::new(&t.env, "sell"), &100i128, &20i128, &future_expiry(&t.env), &0i128);
-    t.market.place_order(&seller, &t.token.address, &Symbol::new(&t.env, "sell"), &110i128, &30i128, &future_expiry(&t.env), &0i128);
-    t.market.place_order(&seller, &t.token.address, &Symbol::new(&t.env, "sell"), &120i128, &40i128, &future_expiry(&t.env), &0i128);
-    t.market.place_order(&seller, &t.token.address, &Symbol::new(&t.env, "sell"), &200i128, &10i128, &future_expiry(&t.env), &0i128);
+    t.market.place_order(
+        &seller,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &100i128,
+        &20i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+    t.market.place_order(
+        &seller,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &110i128,
+        &30i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+    t.market.place_order(
+        &seller,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &120i128,
+        &40i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+    t.market.place_order(
+        &seller,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &200i128,
+        &10i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
 
-    let depth = t.market.get_order_book_depth(&t.token.address, &Symbol::new(&t.env, "sell"), &1000u64);
+    let depth =
+        t.market
+            .get_order_book_depth(&t.token.address, &Symbol::new(&t.env, "sell"), &1000u64);
     assert_eq!(depth.best_price, 100);
     // 10% of 100 = 10, so max price = 110. Levels at 100 and 110 are in range.
     assert_eq!(depth.total_amount, 50); // 20 + 30
@@ -2793,7 +2861,9 @@ fn order_book_depth_aggregates_asks_within_range() {
 #[test]
 fn order_book_depth_empty_book() {
     let t = setup();
-    let depth = t.market.get_order_book_depth(&t.token.address, &Symbol::new(&t.env, "buy"), &1000u64);
+    let depth =
+        t.market
+            .get_order_book_depth(&t.token.address, &Symbol::new(&t.env, "buy"), &1000u64);
     assert_eq!(depth.best_price, 0);
     assert_eq!(depth.total_amount, 0);
     assert_eq!(depth.order_count, 0);

@@ -1,30 +1,32 @@
-import { 
-  Server, 
-  Address, 
-  xdr, 
-  TransactionBuilder, 
-  Networks, 
-  scValToNative, 
-  nativeToScVal 
-} from 'stellar-sdk';
+import {
+  Address,
+  xdr,
+  TransactionBuilder,
+  Networks,
+  scValToNative,
+  SorobanRpc,
+  Contract,
+  ScInt,
+} from '@stellar/stellar-sdk';
 import { RWASDKConfig, TransactionOptions, Order, Trade, OrderBook } from './types';
 import { formatAmount, parseAmount } from './index';
 import { DEFAULT_PAGINATION_LIMIT } from './constants';
 import { createLogger, Logger } from './logger';
+import { ContractError, InvalidParametersError, TransactionError } from './errors';
 import { validateAddress, validateAmount, validateNonEmptyString, validatePositiveInteger, validateServerUrl, validateEnum, validateRange } from './validation';
 
 export class SecondaryMarketClient {
   private config: RWASDKConfig;
   private contractId: string;
-  private server: Server;
+  private server: InstanceType<typeof SorobanRpc.Server>;
   private logger: Logger;
 
   constructor(config: RWASDKConfig) {
     validateServerUrl(config.stellar.serverUrl, 'config.stellar.serverUrl');
     validateAddress(config.contracts.secondaryMarket, 'config.contracts.secondaryMarket');
     this.config = config;
-    this.contractId = config.contracts.secondaryMarket;
-    this.server = new Server(config.stellar.serverUrl);
+    this.contractId = config.contracts.secondaryMarket.toString();
+    this.server = new SorobanRpc.Server(config.stellar.serverUrl);
     this.logger = createLogger('SecondaryMarketClient');
   }
 
@@ -47,19 +49,7 @@ export class SecondaryMarketClient {
       throw new InvalidParametersError('expiry must be in the future');
     }
     this.logger.info('Placing limit order', { maker, tokenAddress, side, price, amount });
-    const sideSymbol = xdr.ScVal.scvSymbol(side);
-
-    const args = [
-      new Address(maker).toScVal(),
-      new Address(tokenAddress).toScVal(),
-      sideSymbol,
-      nativeToScVal(parseAmount(price), { type: 'i128' }),
-      nativeToScVal(parseAmount(amount), { type: 'i128' }),
-      nativeToScVal(expiry, { type: 'u64' }),
-      nativeToScVal(parseAmount(minFill), { type: 'i128' }),
-    ];
-
-    return "tx_hash";
+    throw new TransactionError('Limit-order submission is not implemented; no transaction was sent.');
   }
 
   async fillOrder(
@@ -70,7 +60,7 @@ export class SecondaryMarketClient {
   ): Promise<string> {
     validateAddress(taker, 'taker');
     validateAmount(amount, 'amount');
-    return "tx_hash";
+    throw new TransactionError('Order filling is not implemented; no transaction was sent.');
   }
 
   async cancelOrder(
@@ -79,24 +69,17 @@ export class SecondaryMarketClient {
     options: TransactionOptions = {}
   ): Promise<string> {
     validateAddress(maker, 'maker');
-    return "tx_hash";
+    throw new TransactionError('Order cancellation is not implemented; no transaction was sent.');
   }
 
   async getOrderBook(tokenAddress: string): Promise<OrderBook> {
     validateAddress(tokenAddress, 'tokenAddress');
-    return {
-      tokenAddress: tokenAddress as unknown as Address,
-      buyOrders: [],
-      sellOrders: [],
-      lastPrice: '0',
-      volume24h: '0',
-      lastUpdated: new Date()
-    };
+    throw new ContractError('Order-book retrieval is not implemented.');
   }
 
   async getRecentTrades(tokenAddress: string, limit: number = DEFAULT_PAGINATION_LIMIT): Promise<Trade[]> {
     validateAddress(tokenAddress, 'tokenAddress');
-    return [];
+    throw new ContractError('Recent-trade retrieval is not implemented.');
   }
 
 
@@ -132,6 +115,6 @@ export class SecondaryMarketClient {
 
   async getPortfolioValue(user: string): Promise<string> {
     validateAddress(user, 'user');
-    return "0";
+    throw new ContractError('Portfolio valuation is not implemented.');
   }
 }

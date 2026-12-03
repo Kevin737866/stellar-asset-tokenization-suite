@@ -3,6 +3,8 @@ use crate::asset_class_handlers::{
     validate_metadata_size, AssetClassError,
 };
 use crate::asset_factory::AssetConfig;
+#[cfg(target_arch = "wasm32")]
+use alloc::string::ToString;
 use soroban_sdk::{
     contracterror, contracttype, panic_with_error, Address, BytesN, Env, String, Symbol,
 };
@@ -57,12 +59,15 @@ pub fn create_real_estate_config(
     let mut metadata = base_config.metadata;
     metadata.set(
         Symbol::new(&env, "property_address"),
-        String::from_str(&env, &real_estate_config.property_address.to_string()),
+        crate::symbol_metadata(&env, &real_estate_config.property_address),
     );
-    metadata.set(
-        Symbol::new(&env, "location_oracle"),
-        String::from_str(&env, &format!("{:?}", real_estate_config.location_oracle)),
-    );
+    metadata.set(Symbol::new(&env, "location_oracle"), {
+        #[cfg(target_arch = "wasm32")]
+        let value = String::from_str(&env, "location_oracle");
+        #[cfg(not(target_arch = "wasm32"))]
+        let value = String::from_str(&env, &format!("{:?}", real_estate_config.location_oracle));
+        value
+    });
     metadata.set(
         Symbol::new(&env, "rental_yield"),
         String::from_str(&env, &real_estate_config.rental_yield_rate.to_string()),

@@ -407,7 +407,7 @@ export interface FetchSchemaOptions {
 export async function fetchContractSchema(opts: FetchSchemaOptions): Promise<ContractSchema> {
   let sdk: any;
   try {
-    sdk = await import('stellar-sdk');
+    sdk = await import('@stellar/stellar-sdk');
   } catch {
     throw new Error('stellar-sdk is required to fetch contract schemas from a network.');
   }

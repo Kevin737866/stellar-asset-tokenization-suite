@@ -1,21 +1,21 @@
-import { 
-  Server, 
-  TransactionBuilder, 
-  Networks, 
-  Account, 
+import {
+  TransactionBuilder,
+  Networks,
+  Account,
   Address,
   Contract,
   xdr,
-  ScInt
-} from 'stellar-sdk';
-import type { 
-  Order, 
-  OrderType, 
-  Trade, 
-  OrderBook, 
-  MarketConfig, 
-  OrderOptions, 
-  TransactionOptions, 
+  nativeToScVal,
+  SorobanRpc
+} from '@stellar/stellar-sdk';
+import type {
+  Order,
+  OrderType,
+  Trade,
+  OrderBook,
+  MarketConfig,
+  OrderOptions,
+  TransactionOptions,
   RWASDKConfig,
 } from './types';
 import {
@@ -33,7 +33,7 @@ import { createLogger, Logger } from './logger';
 import { validateAddress, validateAmount, validateNonEmptyString, validatePositiveInteger, validateServerUrl, validateRange } from './validation';
 
 export class MarketClient {
-  private server: Server;
+  private server: InstanceType<typeof SorobanRpc.Server>;
   private contract: Contract;
   private config: RWASDKConfig;
   private logger: Logger;
@@ -42,7 +42,7 @@ export class MarketClient {
     validateServerUrl(config.stellar.serverUrl, 'config.stellar.serverUrl');
     validateAddress(config.contracts.secondaryMarket, 'config.contracts.secondaryMarket');
     this.config = config;
-    this.server = new Server(config.stellar.serverUrl);
+    this.server = new SorobanRpc.Server(config.stellar.serverUrl);
     this.contract = new Contract(config.contracts.secondaryMarket);
     this.logger = createLogger('MarketClient');
   }
@@ -52,23 +52,23 @@ export class MarketClient {
     options: OrderOptions,
     txOptions: TransactionOptions = {}
   ): Promise<{ transactionHash: string; orderId: number }> {
-    validateAddress(trader, 'trader');
-    validateAddress(options.tokenAddress, 'options.tokenAddress');
+    validateAddress(trader.toString(), 'trader');
+    validateAddress(options.tokenAddress.toString(), 'options.tokenAddress');
     validateAmount(options.amount, 'options.amount');
     validateAmount(options.price, 'options.price');
     this.logger.info('Creating buy order', { trader: trader.toString(), token: options.tokenAddress.toString(), amount: options.amount, price: options.price });
     try {
       const account = await this.server.getAccount(trader.toString());
-      
+
       const expiresAt = options.expiresAt || new Date(Date.now() + DEFAULT_ORDER_EXPIRY_HOURS * 60 * 60 * 1000);
       const metadataScMap = this.convertMetadataToScMap(options.metadata || {});
-      
+
       const call = this.contract.call(
         'create_buy_order',
-        new Address(options.tokenAddress),
-        new ScInt(options.amount, xdr.ScValType.ScvI128),
-        new ScInt(options.price, xdr.ScValType.ScvI128),
-        new ScInt(Math.floor(expiresAt.getTime() / 1000))
+        new Address(options.tokenAddress).toScVal(),
+        nativeToScVal(options.amount, { type: 'i128' }),
+        nativeToScVal(options.price, { type: 'i128' }),
+        nativeToScVal(Math.floor(expiresAt.getTime() / 1000), { type: 'u64' })
       );
 
       const transaction = new TransactionBuilder(account, {
@@ -83,16 +83,12 @@ export class MarketClient {
       const result = await this.server.sendTransaction(signedTx);
 
       if (result.status === 'ERROR') {
-        throw new TransactionError(`Transaction failed: ${result.error}`);
+        throw new TransactionError(`Transaction failed: ${result.errorResult?.toXDR('base64') ?? 'Unknown transaction error'}`);
       }
 
-      const orderId = this.extractOrderId(result.resultMetaXdr);
-
-      this.logger.info('Buy order created', { orderId, hash: result.hash });
-      return {
-        transactionHash: result.hash,
-        orderId
-      };
+      throw new TransactionError(
+        `Buy-order transaction ${result.hash} was submitted, but its order ID could not be read from the response.`
+      );
     } catch (error) {
       throw this.handleError(error);
     }
@@ -103,23 +99,23 @@ export class MarketClient {
     options: OrderOptions,
     txOptions: TransactionOptions = {}
   ): Promise<{ transactionHash: string; orderId: number }> {
-    validateAddress(trader, 'trader');
-    validateAddress(options.tokenAddress, 'options.tokenAddress');
+    validateAddress(trader.toString(), 'trader');
+    validateAddress(options.tokenAddress.toString(), 'options.tokenAddress');
     validateAmount(options.amount, 'options.amount');
     validateAmount(options.price, 'options.price');
     this.logger.info('Creating sell order', { trader: trader.toString(), token: options.tokenAddress.toString(), amount: options.amount, price: options.price });
     try {
       const account = await this.server.getAccount(trader.toString());
-      
+
       const expiresAt = options.expiresAt || new Date(Date.now() + DEFAULT_ORDER_EXPIRY_HOURS * 60 * 60 * 1000);
       const metadataScMap = this.convertMetadataToScMap(options.metadata || {});
-      
+
       const call = this.contract.call(
         'create_sell_order',
-        new Address(options.tokenAddress),
-        new ScInt(options.amount, xdr.ScValType.ScvI128),
-        new ScInt(options.price, xdr.ScValType.ScvI128),
-        new ScInt(Math.floor(expiresAt.getTime() / 1000))
+        new Address(options.tokenAddress).toScVal(),
+        nativeToScVal(options.amount, { type: 'i128' }),
+        nativeToScVal(options.price, { type: 'i128' }),
+        nativeToScVal(Math.floor(expiresAt.getTime() / 1000), { type: 'u64' })
       );
 
       const transaction = new TransactionBuilder(account, {
@@ -134,16 +130,12 @@ export class MarketClient {
       const result = await this.server.sendTransaction(signedTx);
 
       if (result.status === 'ERROR') {
-        throw new TransactionError(`Transaction failed: ${result.error}`);
+        throw new TransactionError(`Transaction failed: ${result.errorResult?.toXDR('base64') ?? 'Unknown transaction error'}`);
       }
 
-      const orderId = this.extractOrderId(result.resultMetaXdr);
-
-      this.logger.info('Sell order created', { orderId, hash: result.hash });
-      return {
-        transactionHash: result.hash,
-        orderId
-      };
+      throw new TransactionError(
+        `Sell-order transaction ${result.hash} was submitted, but its order ID could not be read from the response.`
+      );
     } catch (error) {
       throw this.handleError(error);
     }
@@ -154,13 +146,13 @@ export class MarketClient {
     orderId: number,
     txOptions: TransactionOptions = {}
   ): Promise<string> {
-    validateAddress(trader, 'trader');
+    validateAddress(trader.toString(), 'trader');
     validatePositiveInteger(orderId, 'orderId');
     this.logger.info('Cancelling order', { trader: trader.toString(), orderId });
     try {
       const account = await this.server.getAccount(trader.toString());
-      
-      const call = this.contract.call('cancel_order', new ScInt(orderId));
+
+      const call = this.contract.call('cancel_order', nativeToScVal(orderId, { type: 'i128' }));
 
       const transaction = new TransactionBuilder(account, {
         fee: txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE,
@@ -174,7 +166,7 @@ export class MarketClient {
       const result = await this.server.sendTransaction(signedTx);
 
       if (result.status === 'ERROR') {
-        throw new TransactionError(`Transaction failed: ${result.error}`);
+        throw new TransactionError(`Transaction failed: ${result.errorResult?.toXDR('base64') ?? 'Unknown transaction error'}`);
       }
 
       this.logger.info('Order cancelled', { orderId, hash: result.hash });
@@ -189,13 +181,13 @@ export class MarketClient {
     tokenAddress: Address,
     txOptions: TransactionOptions = {}
   ): Promise<string> {
-    validateAddress(caller, 'caller');
-    validateAddress(tokenAddress, 'tokenAddress');
+    validateAddress(caller.toString(), 'caller');
+    validateAddress(tokenAddress.toString(), 'tokenAddress');
     this.logger.info('Matching orders', { caller: caller.toString(), token: tokenAddress.toString() });
     try {
       const account = await this.server.getAccount(caller.toString());
-      
-      const call = this.contract.call('match_orders', new Address(tokenAddress));
+
+      const call = this.contract.call('match_orders', new Address(tokenAddress).toScVal());
 
       const transaction = new TransactionBuilder(account, {
         fee: txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE,
@@ -209,7 +201,7 @@ export class MarketClient {
       const result = await this.server.sendTransaction(signedTx);
 
       if (result.status === 'ERROR') {
-        throw new TransactionError(`Transaction failed: ${result.error}`);
+        throw new TransactionError(`Transaction failed: ${result.errorResult?.toXDR('base64') ?? 'Unknown transaction error'}`);
       }
 
       this.logger.info('Orders matched', { hash: result.hash });
@@ -220,9 +212,9 @@ export class MarketClient {
   }
 
   async getOrderBook(tokenAddress: Address): Promise<OrderBook> {
-    validateAddress(tokenAddress, 'tokenAddress');
+    validateAddress(tokenAddress.toString(), 'tokenAddress');
     try {
-      const result = await this.contract.call('get_order_book', new Address(tokenAddress));
+      const result = await this.contract.call('get_order_book', new Address(tokenAddress).toScVal());
       const orderBook = this.convertScValToOrderBook(result.result);
       return orderBook;
     } catch (error) {
@@ -233,7 +225,7 @@ export class MarketClient {
   async getOrder(orderId: number): Promise<Order> {
     validatePositiveInteger(orderId, 'orderId');
     try {
-      const result = await this.contract.call('get_order', new ScInt(orderId));
+      const result = await this.contract.call('get_order', nativeToScVal(orderId, { type: 'i128' }));
       const order = this.convertScValToOrder(result.result);
       return order;
     } catch (error) {
@@ -242,9 +234,9 @@ export class MarketClient {
   }
 
   async getUserOrders(user: Address): Promise<Order[]> {
-    validateAddress(user, 'user');
+    validateAddress(user.toString(), 'user');
     try {
-      const result = await this.contract.call('get_user_orders', new Address(user));
+      const result = await this.contract.call('get_user_orders', new Address(user).toScVal());
       const orders = this.convertScValToOrderArray(result.result);
       return orders;
     } catch (error) {
@@ -256,13 +248,13 @@ export class MarketClient {
     tokenAddress: Address,
     limit: number = DEFAULT_PAGINATION_LIMIT
   ): Promise<Trade[]> {
-    validateAddress(tokenAddress, 'tokenAddress');
+    validateAddress(tokenAddress.toString(), 'tokenAddress');
     validatePositiveInteger(limit, 'limit');
     try {
       const result = await this.contract.call(
-        'get_recent_trades', 
-        new Address(tokenAddress), 
-        new ScInt(limit)
+        'get_recent_trades',
+        new Address(tokenAddress).toScVal(),
+        nativeToScVal(limit, { type: 'i128' })
       );
       const trades = this.convertScValToTradeArray(result.result);
       return trades;
@@ -276,13 +268,13 @@ export class MarketClient {
     tokenAddress: Address,
     txOptions: TransactionOptions = {}
   ): Promise<string> {
-    validateAddress(admin, 'admin');
-    validateAddress(tokenAddress, 'tokenAddress');
+    validateAddress(admin.toString(), 'admin');
+    validateAddress(tokenAddress.toString(), 'tokenAddress');
     this.logger.info('Adding supported token', { token: tokenAddress.toString() });
     try {
       const account = await this.server.getAccount(admin.toString());
-      
-      const call = this.contract.call('add_supported_token', new Address(tokenAddress));
+
+      const call = this.contract.call('add_supported_token', new Address(tokenAddress).toScVal());
 
       const transaction = new TransactionBuilder(account, {
         fee: txOptions.fee || this.config.defaultFeeRate || DEFAULT_FEE_RATE,
@@ -296,7 +288,7 @@ export class MarketClient {
       const result = await this.server.sendTransaction(signedTx);
 
       if (result.status === 'ERROR') {
-        throw new TransactionError(`Transaction failed: ${result.error}`);
+        throw new TransactionError(`Transaction failed: ${result.errorResult?.toXDR('base64') ?? 'Unknown transaction error'}`);
       }
 
       this.logger.info('Supported token added', { token: tokenAddress.toString(), hash: result.hash });
@@ -311,11 +303,11 @@ export class MarketClient {
     paused: boolean,
     txOptions: TransactionOptions = {}
   ): Promise<string> {
-    validateAddress(admin, 'admin');
+    validateAddress(admin.toString(), 'admin');
     this.logger.info('Setting pause status', { paused });
     try {
       const account = await this.server.getAccount(admin.toString());
-      
+
       const call = this.contract.call('set_pause_status', paused);
 
       const transaction = new TransactionBuilder(account, {
@@ -330,7 +322,7 @@ export class MarketClient {
       const result = await this.server.sendTransaction(signedTx);
 
       if (result.status === 'ERROR') {
-        throw new TransactionError(`Transaction failed: ${result.error}`);
+        throw new TransactionError(`Transaction failed: ${result.errorResult?.toXDR('base64') ?? 'Unknown transaction error'}`);
       }
 
       this.logger.info('Pause status set', { paused, hash: result.hash });
@@ -345,14 +337,14 @@ export class MarketClient {
     config: MarketConfig,
     txOptions: TransactionOptions = {}
   ): Promise<string> {
-    validateAddress(admin, 'admin');
+    validateAddress(admin.toString(), 'admin');
     if (config.feeRate != null) validateRange(config.feeRate, 0, 10000, 'config.feeRate');
     this.logger.info('Updating market config');
     try {
       const account = await this.server.getAccount(admin.toString());
-      
+
       const configScVal = this.convertMarketConfigToScVal(config);
-      
+
       const call = this.contract.call('update_config', configScVal);
 
       const transaction = new TransactionBuilder(account, {
@@ -367,7 +359,7 @@ export class MarketClient {
       const result = await this.server.sendTransaction(signedTx);
 
       if (result.status === 'ERROR') {
-        throw new TransactionError(`Transaction failed: ${result.error}`);
+        throw new TransactionError(`Transaction failed: ${result.errorResult?.toXDR('base64') ?? 'Unknown transaction error'}`);
       }
 
       this.logger.info('Market config updated', { hash: result.hash });
@@ -449,11 +441,11 @@ export class MarketClient {
     bids: Array<{ price: string; amount: string; total: string }>;
     asks: Array<{ price: string; amount: string; total: string }>;
   }> {
-    validateAddress(tokenAddress, 'tokenAddress');
+    validateAddress(tokenAddress.toString(), 'tokenAddress');
     validatePositiveInteger(depth, 'depth');
     try {
       const orderBook = await this.getOrderBook(tokenAddress);
-      
+
       const toBigInt = (val: string): bigint => {
         try { return BigInt(val); } catch { return 0n; }
       };
