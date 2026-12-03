@@ -13,6 +13,7 @@
     "baseUrl": ".",
     "paths": {
       "@/*": ["src/*"],
+      "@stellar/stellar-sdk": ["node_modules/@stellar/stellar-sdk"],
       "@stellar/stellar-sdk": ["node_modules/@stellar/stellar-sdk"]
     },
     "types": ["node"]
