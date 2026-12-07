@@ -55,6 +55,14 @@ pub fn create_security_config(
         ],
     );
 
+    let valid_frameworks = Vec::from_array(&env, [
+        Symbol::new(&env, "REG_D"),
+        Symbol::new(&env, "REG_S"),
+        Symbol::new(&env, "RULE_144"),
+        // Soroban symbols only allow [A-Za-z0-9_]; spell the plus out.
+        Symbol::new(&env, "REG_A_PLUS"),
+    ]);
+    
     if !valid_frameworks.contains(&security_config.regulation_framework) {
         panic_with_error!(&env, AssetClassError::InvalidRegulationFramework);
     }
