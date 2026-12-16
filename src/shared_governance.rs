@@ -1,5 +1,7 @@
 use crate::auth::AuthError;
-use soroban_sdk::{contracterror, contracttype, panic_with_error, Address, Env, IntoVal, Symbol, Vec};
+use soroban_sdk::{
+    contracterror, contracttype, panic_with_error, Address, Env, IntoVal, Symbol, Vec,
+};
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -23,6 +25,7 @@ pub enum GovernanceError {
     DelegationChainNotAllowed = 14,
     NotDelegated = 15,
     Overflow = 16,
+    ProposalCancelled = 17,
 }
 
 /// Minimal threshold-based governance.
@@ -299,10 +302,16 @@ pub fn update_council(
     let council_key = Symbol::new(env, "gov_council");
     let threshold_key = Symbol::new(env, "gov_council_threshold");
     env.storage().instance().set(&council_key, &council);
-    env.storage().instance().set(&threshold_key, &veto_threshold);
+    env.storage()
+        .instance()
+        .set(&threshold_key, &veto_threshold);
 
     env.events().publish(
-        (Symbol::new(env, "council_updated"), council.len(), veto_threshold),
+        (
+            Symbol::new(env, "council_updated"),
+            council.len(),
+            veto_threshold,
+        ),
         (),
     );
 }
@@ -552,7 +561,11 @@ pub fn veto_proposal(env: Env, council_member: Address, proposal_id: u64) -> u32
     if proposal.vetoed {
         panic_with_error!(&env, GovernanceError::AlreadyVetoed);
     }
-    if proposal.veto_votes.iter().any(|v| v.clone() == council_member) {
+    if proposal
+        .veto_votes
+        .iter()
+        .any(|v| v.clone() == council_member)
+    {
         panic_with_error!(&env, GovernanceError::AlreadyVetoed);
     }
 
@@ -562,10 +575,8 @@ pub fn veto_proposal(env: Env, council_member: Address, proposal_id: u64) -> u32
     let threshold = read_council_threshold(&env);
     if votes >= threshold {
         proposal.vetoed = true;
-        env.events().publish(
-            (Symbol::new(&env, "proposal_vetoed"), proposal_id),
-            (),
-        );
+        env.events()
+            .publish((Symbol::new(&env, "proposal_vetoed"), proposal_id), ());
     }
 
     proposals.set(proposal_id, proposal);
@@ -617,6 +628,9 @@ pub fn can_execute(
     }
     // Issue #188: vetoed proposals can never execute.
     if proposal.vetoed {
+        return false;
+    }
+    if proposal_is_cancelled(env, proposal_id) {
         return false;
     }
     if proposal.proposal_key != proposal_key {
@@ -820,9 +834,15 @@ pub fn delegate_votes(env: Env, owner: Address, delegate: Address, own_voting_po
     );
 
     env.storage().instance().set(&delegations_key, &delegations);
-    env.storage().instance().set(&delegated_power_key, &delegated_power);
-    env.storage().instance().set(&delegated_count_key, &delegated_count);
-    env.storage().instance().set(&delegated_amounts_key, &delegated_amounts);
+    env.storage()
+        .instance()
+        .set(&delegated_power_key, &delegated_power);
+    env.storage()
+        .instance()
+        .set(&delegated_count_key, &delegated_count);
+    env.storage()
+        .instance()
+        .set(&delegated_amounts_key, &delegated_amounts);
 
     env.events().publish(
         (Symbol::new(&env, "votes_delegated"), owner),
@@ -884,9 +904,15 @@ pub fn undelegate_votes(env: Env, owner: Address) {
     }
 
     env.storage().instance().set(&delegations_key, &delegations);
-    env.storage().instance().set(&delegated_power_key, &delegated_power);
-    env.storage().instance().set(&delegated_count_key, &delegated_count);
-    env.storage().instance().set(&delegated_amounts_key, &delegated_amounts);
+    env.storage()
+        .instance()
+        .set(&delegated_power_key, &delegated_power);
+    env.storage()
+        .instance()
+        .set(&delegated_count_key, &delegated_count);
+    env.storage()
+        .instance()
+        .set(&delegated_amounts_key, &delegated_amounts);
 
     env.events().publish(
         (Symbol::new(&env, "votes_undelegated"), owner),
@@ -942,8 +968,6 @@ pub fn get_effective_voting_power(env: &Env, address: &Address, own_voting_power
     }
 }
 
-
-
 pub fn get_proposal_vote_power(
     env: &Env,
     proposal_id: u64,
@@ -962,4 +986,49 @@ pub fn get_proposal_vote_power(
         effective_votes,
         voting_model: proposal.voting_model,
     }
+}
+
+/// Issue #370: check whether a proposal has been cancelled before execution.
+pub fn proposal_is_cancelled(env: &Env, proposal_id: u64) -> bool {
+    let key = Symbol::new(env, "gov_cancelled");
+    let cancelled: soroban_sdk::Map<u64, bool> = env
+        .storage()
+        .instance()
+        .get(&key)
+        .unwrap_or(soroban_sdk::Map::new(env));
+    cancelled.get(proposal_id).unwrap_or(false)
+}
+
+/// Issue #370: allow an authorized owner/proposer to cancel a pending proposal
+/// before it is executed.
+pub fn cancel_proposal(env: Env, caller: Address, proposal_id: u64) {
+    caller.require_auth();
+    if !is_owner(&env, &caller) {
+        panic_with_error!(&env, GovernanceError::Unauthorized);
+    }
+
+    let proposal = read_proposal(&env, proposal_id);
+    if proposal.executed {
+        panic_with_error!(&env, GovernanceError::AlreadyExecuted);
+    }
+    if proposal.vetoed {
+        panic_with_error!(&env, GovernanceError::ProposalVetoed);
+    }
+    if proposal_is_cancelled(&env, proposal_id) {
+        panic_with_error!(&env, GovernanceError::ProposalCancelled);
+    }
+
+    let key = Symbol::new(&env, "gov_cancelled");
+    let mut cancelled: soroban_sdk::Map<u64, bool> = env
+        .storage()
+        .instance()
+        .get(&key)
+        .unwrap_or(soroban_sdk::Map::new(&env));
+    cancelled.set(proposal_id, true);
+    env.storage().instance().set(&key, &cancelled);
+
+    env.events().publish(
+        (Symbol::new(&env, "proposal_cancelled"), proposal_id),
+        caller,
+    );
 }
