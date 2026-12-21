@@ -826,10 +826,9 @@ payout_token: currency_token_address.clone(), // or Address::generate placeholde
         let fee_amount = (boosted_amount * config.fee_rate as i128) / 10_000i128;
         let net_amount = boosted_amount - fee_amount;
 
-         = distribution.currency.clone();
         let dist_currency = distribution.currency.clone();
 
-if distribution.is_in_kind {
+        if distribution.is_in_kind {
     // In-kind: transfer the escrowed payout token directly
     let payout_client = TokenClient::new(&env, &distribution.payout_token);
     payout_client.transfer(&env.current_contract_address(), &claimer, &net_amount);
