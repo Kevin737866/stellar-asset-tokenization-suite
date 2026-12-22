@@ -2135,6 +2135,27 @@ impl CustodyValidator {
         Self::apply_oracle_decay(&env, oracle_info)
     }
 
+    fn count_active_oracles(env: &Env) -> u32 {
+        let oracles: Map<Address, OracleInfo> = env
+            .storage()
+            .instance()
+            .get(&Symbol::new(env, "oracles"))
+            .unwrap_or(Map::new(env));
+
+        let mut count = 0u32;
+        let mut processed = 0u32;
+        for (_, oracle_info) in oracles.iter() {
+            if processed >= MAX_ITERATIONS {
+                break;
+            }
+            processed += 1;
+            if oracle_info.is_active {
+                count += 1;
+            }
+        }
+        count
+    }
+
     pub fn list_active_oracles(env: Env) -> Vec<OracleInfo> {
         let oracles: Map<Address, OracleInfo> = env
             .storage()
