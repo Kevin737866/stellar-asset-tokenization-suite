@@ -1,6 +1,6 @@
 use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype, panic_with_error, token::TokenClient,
-    Address, Env, Map, Symbol, Vec,
+    Address, Env, Map, String, Symbol, Vec,
 };
 
 use crate::rwa_token::RWATokenClient;
@@ -63,6 +63,9 @@ pub enum DividendError {
     FeeRateNegative = 28,
     // Issue #343: per-currency minimum distribution amount.
     MinDistributionAmountNotMet = 29,
+    // Issue #338: idempotency key reuse.
+    IdempotencyKeyConflict = 30,
+    InvalidIdempotencyKey = 31,
 }
 
 /// Grouping/filtering category for a distribution.
@@ -174,6 +177,20 @@ pub struct DistributionHistoryPage {
     pub offset: u64,
     pub limit: u64,
     pub has_more: bool,
+}
+
+/// Issue #338: the parameters a distribution was created with, keyed by the
+/// caller-supplied idempotency key. A retry is treated as a replay only when
+/// every field matches; otherwise the key was reused for a different request.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct IdempotencyRecord {
+    pub distribution_id: u64,
+    pub token_address: Address,
+    pub currency: Symbol,
+    pub amount: i128,
+    pub claim_deadline: u64,
+    pub category: DistributionCategory,
 }
 
 #[contracttype]
@@ -694,6 +711,111 @@ impl DividendDistributor {
         );
 
         distribution_id
+    }
+
+    // ── Issue #338: idempotency keys ──────────────────────────────────────────
+
+    /// Create a distribution guarded by an idempotency key.
+    ///
+    /// Retrying with the same key and identical parameters returns the id
+    /// created by the first call without moving funds again. Reusing a key
+    /// with different parameters panics with `IdempotencyKeyConflict`, and an
+    /// empty key panics with `InvalidIdempotencyKey`. The key is only stored
+    /// after the distribution is created, so a rejected call leaves no
+    /// mapping behind.
+    ///
+    /// `metadata` is not part of the replay fingerprint: two retries that
+    /// differ only in metadata are treated as the same request.
+    pub fn create_distribution_idempotent(
+        env: Env,
+        auth: Address,
+        token_address: Address,
+        currency: Symbol,
+        amount: i128,
+        claim_deadline: u64,
+        metadata: Map<Symbol, Symbol>,
+        category: DistributionCategory,
+        idempotency_key: String,
+    ) -> u64 {
+        if idempotency_key.is_empty() {
+            panic_with_error!(&env, DividendError::InvalidIdempotencyKey);
+        }
+
+        let mut keys: Map<String, IdempotencyRecord> = env
+            .storage()
+            .instance()
+            .get(&Symbol::new(&env, "idempotency_keys"))
+            .unwrap_or(Map::new(&env));
+
+        if let Some(record) = keys.get(idempotency_key.clone()) {
+            // The first call already authorized the admin; a replay still
+            // requires it so the key cannot be probed by third parties.
+            crate::shared_admin::require_admin(&env, &auth);
+
+            Self::check_version(&env);
+
+            let same_request = record.token_address == token_address
+                && record.currency == currency
+                && record.amount == amount
+                && record.claim_deadline == claim_deadline
+                && record.category == category;
+
+            if !same_request {
+                panic_with_error!(&env, DividendError::IdempotencyKeyConflict);
+            }
+
+            env.events().publish(
+                (Symbol::new(&env, "distribution_replayed"), token_address),
+                (record.distribution_id, idempotency_key),
+            );
+
+            return record.distribution_id;
+        }
+
+        let distribution_id = Self::create_distribution(
+            env.clone(),
+            auth,
+            token_address.clone(),
+            currency.clone(),
+            amount,
+            claim_deadline,
+            metadata,
+            category.clone(),
+        );
+
+        keys.set(
+            idempotency_key.clone(),
+            IdempotencyRecord {
+                distribution_id,
+                token_address: token_address.clone(),
+                currency,
+                amount,
+                claim_deadline,
+                category,
+            },
+        );
+        env.storage()
+            .instance()
+            .set(&Symbol::new(&env, "idempotency_keys"), &keys);
+
+        env.events().publish(
+            (Symbol::new(&env, "distribution_idempotent"), token_address),
+            (distribution_id, idempotency_key),
+        );
+
+        distribution_id
+    }
+
+    /// The distribution created with `idempotency_key`, if any. Read-only.
+    pub fn get_distribution_by_key(env: Env, idempotency_key: String) -> Option<u64> {
+        let keys: Map<String, IdempotencyRecord> = env
+            .storage()
+            .instance()
+            .get(&Symbol::new(&env, "idempotency_keys"))
+            .unwrap_or(Map::new(&env));
+
+        keys.get(idempotency_key)
+            .map(|record| record.distribution_id)
     }
 
     // ── Issue #126: Holder snapshot recording ────────────────────────────────
