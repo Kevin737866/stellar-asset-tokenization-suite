@@ -47,6 +47,8 @@ The **DividendDistributor** contract manages yield distributions across multiple
 | `NoTokensToClaim` | 413 | User holds no tokens |
 | `NoDividendAvailable` | 414 | No dividend to distribute |
 | `Unauthorized` | 415 | Caller not authorized |
+| `IdempotencyKeyConflict` | 430 | Idempotency key reused with different parameters |
+| `InvalidIdempotencyKey` | 431 | Idempotency key is empty |
 
 ### `DividendDistribution`
 | Field | Type | Description |
@@ -189,6 +191,51 @@ let id = distributor.create_distribution(
     &Map::new(&env),
 );
 ```
+
+---
+
+### `create_distribution_idempotent(env, auth, token_address, currency, amount, claim_deadline, metadata, category, idempotency_key) -> u64`
+
+Issue #338. Same semantics as `create_distribution`, but guarded by a
+caller-supplied idempotency key so a retried transaction cannot pay out
+twice.
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `env` | `Env` | Soroban environment |
+| `auth` | `Address` | Admin address |
+| `token_address` | `Address` | RWA token address |
+| `currency` | `Symbol` | Distribution currency |
+| `amount` | `i128` | Total distribution amount (> 0) |
+| `claim_deadline` | `u64` | Deadline timestamp |
+| `metadata` | `Map<Symbol, Symbol>` | Arbitrary metadata (not part of the replay fingerprint) |
+| `category` | `DistributionCategory` | Grouping category |
+| `idempotency_key` | `String` | Unique key for this payout attempt; must not be empty |
+
+**Auth:** Admin check
+
+**Returns:** `u64` — The distribution ID. A replay returns the ID created by
+the first call and transfers no additional funds.
+
+**Errors:**
+- `InvalidIdempotencyKey` — the key is empty
+- `IdempotencyKeyConflict` — the key was already used with a different
+  token, currency, amount, deadline or category
+- plus every error `create_distribution` can raise on the first call
+
+**Events:**
+- `distribution_idempotent` with topics `(token_address)` and data `(distribution_id, idempotency_key)` on the first call
+- `distribution_replayed` with topics `(token_address)` and data `(distribution_id, idempotency_key)` on a replay
+
+A rejected call stores nothing, so the key can be retried with corrected
+parameters.
+
+---
+
+### `get_distribution_by_key(env, idempotency_key) -> Option<u64>`
+
+Issue #338. Returns the distribution ID previously created with
+`idempotency_key`, or `None`. Read-only.
 
 ---
 
@@ -348,6 +395,8 @@ Admin deactivates a distribution, preventing further claims.
 | `initialized` | `admin` | `initialize()` |
 | `migrated` | `old_version, new_version` | `migrate()` |
 | `distribution_created` | `distribution_id, token_address, currency, amount` | `create_distribution()` |
+| `distribution_idempotent` | `token_address` | `create_distribution_idempotent()` |
+| `distribution_replayed` | `token_address` | `create_distribution_idempotent()` |
 | `dividend_claimed` | `distribution_id, claimer, amount, fee` | `claim_dividend()` |
 | `config_updated` | `fee_rate, auto_distribute` | `update_config()` |
 | `distribution_deactivated` | `distribution_id` | `deactivate_distribution()` |

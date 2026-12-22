@@ -3,7 +3,7 @@
 use soroban_sdk::{
     testutils::{Address as _, Ledger, LedgerInfo},
     token::{StellarAssetClient, TokenClient},
-    Address, BytesN, Env, InvokeError, Map, Symbol, Vec,
+    Address, BytesN, Env, InvokeError, Map, String, Symbol, Vec,
 };
 
 use crate::{
@@ -1848,4 +1848,243 @@ fn multi_currency_distribution_is_atomic_when_an_amount_is_below_minimum() {
         &DistributionCategory::Regular,
     );
     assert_eq!(id, 1);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Issue #338: idempotency keys for distributions
+// ═══════════════════════════════════════════════════════════════════════════════
+
+#[test]
+fn idempotent_create_replay_returns_same_id_without_second_transfer() {
+    let t = setup();
+    let deadline = t.env.ledger().timestamp() + 86400;
+    let key = String::from_str(&t.env, "payout-2026-01");
+
+    let first = t.distributor.create_distribution_idempotent(
+        &t.admin,
+        &t.token.address,
+        &t.currency_symbol,
+        &1000i128,
+        &deadline,
+        &Map::new(&t.env),
+        &DistributionCategory::Regular,
+        &key,
+    );
+
+    let balance_after_first = t.currency_token.balance(&t.distributor.address);
+
+    let replay = t.distributor.create_distribution_idempotent(
+        &t.admin,
+        &t.token.address,
+        &t.currency_symbol,
+        &1000i128,
+        &deadline,
+        &Map::new(&t.env),
+        &DistributionCategory::Regular,
+        &key,
+    );
+
+    assert_eq!(replay, first);
+    assert_eq!(
+        t.currency_token.balance(&t.distributor.address),
+        balance_after_first
+    );
+    assert_eq!(
+        t.distributor
+            .get_active_distributions(&t.token.address)
+            .len(),
+        1
+    );
+    assert_eq!(t.distributor.get_distribution_by_key(&key), Some(first));
+}
+
+#[test]
+fn idempotent_create_replay_ignores_metadata_differences() {
+    let t = setup();
+    let deadline = t.env.ledger().timestamp() + 86400;
+    let key = String::from_str(&t.env, "payout-metadata");
+
+    let first = t.distributor.create_distribution_idempotent(
+        &t.admin,
+        &t.token.address,
+        &t.currency_symbol,
+        &1000i128,
+        &deadline,
+        &Map::new(&t.env),
+        &DistributionCategory::Regular,
+        &key,
+    );
+
+    let mut metadata = Map::new(&t.env);
+    metadata.set(Symbol::new(&t.env, "note"), Symbol::new(&t.env, "retry"));
+
+    let replay = t.distributor.create_distribution_idempotent(
+        &t.admin,
+        &t.token.address,
+        &t.currency_symbol,
+        &1000i128,
+        &deadline,
+        &metadata,
+        &DistributionCategory::Regular,
+        &key,
+    );
+
+    assert_eq!(replay, first);
+}
+
+#[test]
+fn idempotent_create_replay_after_deadline_returns_original_id() {
+    let t = setup();
+    let deadline = t.env.ledger().timestamp() + 86400;
+    let key = String::from_str(&t.env, "payout-late-retry");
+
+    let first = t.distributor.create_distribution_idempotent(
+        &t.admin,
+        &t.token.address,
+        &t.currency_symbol,
+        &1000i128,
+        &deadline,
+        &Map::new(&t.env),
+        &DistributionCategory::Regular,
+        &key,
+    );
+
+    advance_ledger(&t.env, 86400 * 2);
+
+    let replay = t.distributor.create_distribution_idempotent(
+        &t.admin,
+        &t.token.address,
+        &t.currency_symbol,
+        &1000i128,
+        &deadline,
+        &Map::new(&t.env),
+        &DistributionCategory::Regular,
+        &key,
+    );
+
+    assert_eq!(replay, first);
+}
+
+#[test]
+fn idempotency_key_reuse_with_different_amount_is_rejected() {
+    let t = setup();
+    let deadline = t.env.ledger().timestamp() + 86400;
+    let key = String::from_str(&t.env, "payout-conflict");
+
+    let first = t.distributor.create_distribution_idempotent(
+        &t.admin,
+        &t.token.address,
+        &t.currency_symbol,
+        &1000i128,
+        &deadline,
+        &Map::new(&t.env),
+        &DistributionCategory::Regular,
+        &key,
+    );
+
+    let result = t.distributor.try_create_distribution_idempotent(
+        &t.admin,
+        &t.token.address,
+        &t.currency_symbol,
+        &2000i128,
+        &deadline,
+        &Map::new(&t.env),
+        &DistributionCategory::Regular,
+        &key,
+    );
+    assert!(result.is_err());
+
+    // The rejected attempt must not create a distribution or overwrite the key.
+    assert_eq!(
+        t.distributor
+            .get_active_distributions(&t.token.address)
+            .len(),
+        1
+    );
+    assert_eq!(t.distributor.get_distribution_by_key(&key), Some(first));
+}
+
+#[test]
+fn different_idempotency_keys_create_separate_distributions() {
+    let t = setup();
+    let deadline = t.env.ledger().timestamp() + 86400;
+    let first_key = String::from_str(&t.env, "payout-a");
+    let second_key = String::from_str(&t.env, "payout-b");
+
+    let first = t.distributor.create_distribution_idempotent(
+        &t.admin,
+        &t.token.address,
+        &t.currency_symbol,
+        &1000i128,
+        &deadline,
+        &Map::new(&t.env),
+        &DistributionCategory::Regular,
+        &first_key,
+    );
+    let second = t.distributor.create_distribution_idempotent(
+        &t.admin,
+        &t.token.address,
+        &t.currency_symbol,
+        &1000i128,
+        &deadline,
+        &Map::new(&t.env),
+        &DistributionCategory::Regular,
+        &second_key,
+    );
+
+    assert_ne!(first, second);
+    assert_eq!(
+        t.distributor.get_distribution_by_key(&first_key),
+        Some(first)
+    );
+    assert_eq!(
+        t.distributor.get_distribution_by_key(&second_key),
+        Some(second)
+    );
+}
+
+#[test]
+fn unknown_idempotency_key_returns_none() {
+    let t = setup();
+    let key = String::from_str(&t.env, "never-used");
+    assert_eq!(t.distributor.get_distribution_by_key(&key), None);
+}
+
+#[test]
+#[should_panic]
+fn empty_idempotency_key_is_rejected() {
+    let t = setup();
+    let deadline = t.env.ledger().timestamp() + 86400;
+    let key = String::from_str(&t.env, "");
+
+    t.distributor.create_distribution_idempotent(
+        &t.admin,
+        &t.token.address,
+        &t.currency_symbol,
+        &1000i128,
+        &deadline,
+        &Map::new(&t.env),
+        &DistributionCategory::Regular,
+        &key,
+    );
+}
+
+#[test]
+#[should_panic]
+fn idempotent_create_rejects_non_admin() {
+    let t = setup();
+    let attacker = Address::generate(&t.env);
+    let deadline = t.env.ledger().timestamp() + 86400;
+    let key = String::from_str(&t.env, "attacker-key");
+
+    t.distributor.create_distribution_idempotent(
+        &attacker,
+        &t.token.address,
+        &t.currency_symbol,
+        &1000i128,
+        &deadline,
+        &Map::new(&t.env),
+        &DistributionCategory::Regular,
+        &key,
+    );
 }
