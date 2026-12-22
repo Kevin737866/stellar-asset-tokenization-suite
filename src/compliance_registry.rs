@@ -30,6 +30,8 @@ pub enum ComplianceError {
     DelegateNotFound = 13,
     InvalidDateRange = 14,
     ReportTooLarge = 15,
+    /// Issue #335: a rule set failed the preview checks and was not activated.
+    InvalidRuleSet = 16,
 }
 
 #[contracttype]
@@ -130,6 +132,28 @@ pub struct ComplianceReport {
     pub start: u64,
     pub end: u64,
     pub entries: Vec<ReportEntry>,
+}
+
+/// Issue #335: The outcome of previewing a proposed rule set.
+///
+/// `is_valid` is false when activating the candidate set would be rejected;
+/// `reason` then carries a machine-readable code (`empty_rule_set`,
+/// `duplicate_rule_id`, `invalid_verification_level`,
+/// `invalid_max_amount`, `duplicate_jurisdiction`). When the set is valid,
+/// `reason` is `ok`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RuleSetPreview {
+    pub is_valid: bool,
+    pub reason: Symbol,
+    pub rule_count: u32,
+    pub active_rule_count: u32,
+    /// Pairs of active rules that share a priority. They do not block
+    /// activation, but the winner of a tie depends on evaluation order.
+    pub priority_conflicts: u32,
+    /// Rule that would decide a transfer (lowest priority number, first
+    /// occurrence wins ties). `None` when the set has no active rule.
+    pub highest_priority_rule: Option<Symbol>,
 }
 
 // ... (around line 58)
@@ -1044,6 +1068,15 @@ impl ComplianceRegistry {
         }
 
         if found {
+            // Issue #335: never activate a rule that would leave the rule set
+            // structurally invalid. Deactivating a rule is always allowed.
+            if rule.is_active {
+                let preview = Self::rule_set_preview(&env, &new_rules);
+                if !preview.is_valid {
+                    panic_with_error!(&env, ComplianceError::InvalidRuleSet);
+                }
+            }
+
             env.storage()
                 .instance()
                 .set(&Symbol::new(&env, "compliance_rules"), &new_rules);
@@ -1332,5 +1365,142 @@ impl ComplianceRegistry {
             end,
             entries,
         }
+    }
+
+    // ── Issue #335: policy preview before activating a rule set ─────────────
+
+    /// Highest KYC verification level a rule may require. Levels above this
+    /// are not reachable through `update_kyc_status`, so a rule that demands
+    /// one would block every participant.
+    const MAX_VERIFICATION_LEVEL: u32 = 3;
+
+    /// Issue #335: structural checks shared by `preview_rule_set` and
+    /// `activate_rule_set`. Performs no state changes.
+    fn rule_set_preview(env: &Env, rules: &Vec<ComplianceRule>) -> RuleSetPreview {
+        let mut active_rule_count = 0u32;
+        let mut duplicate_rule_id = false;
+        let mut invalid_verification_level = false;
+        let mut invalid_max_amount = false;
+        let mut duplicate_jurisdiction = false;
+        let mut priority_conflicts = 0u32;
+        let mut highest_priority: Option<u32> = None;
+        let mut highest_priority_rule: Option<Symbol> = None;
+
+        let mut i = 0;
+        while i < rules.len() {
+            let rule = rules.get(i).unwrap();
+
+            let mut j = 0;
+            while j < i {
+                if rules.get(j).unwrap().rule_id == rule.rule_id {
+                    duplicate_rule_id = true;
+                }
+                j += 1;
+            }
+
+            if rule.is_active {
+                active_rule_count += 1;
+
+                if rule.min_verification_level > Self::MAX_VERIFICATION_LEVEL {
+                    invalid_verification_level = true;
+                }
+                if rule.max_amount <= 0 {
+                    invalid_max_amount = true;
+                }
+
+                let mut j = 0;
+                while j < rule.jurisdictions.len() {
+                    let jurisdiction = rule.jurisdictions.get(j).unwrap();
+                    let mut k = 0;
+                    while k < j {
+                        if rule.jurisdictions.get(k).unwrap() == jurisdiction {
+                            duplicate_jurisdiction = true;
+                        }
+                        k += 1;
+                    }
+                    j += 1;
+                }
+
+                let mut j = 0;
+                while j < rules.len() {
+                    let other = rules.get(j).unwrap();
+                    if j != i && other.is_active && other.priority == rule.priority {
+                        priority_conflicts += 1;
+                    }
+                    j += 1;
+                }
+
+                if highest_priority.map_or(true, |priority| rule.priority < priority) {
+                    highest_priority = Some(rule.priority);
+                    highest_priority_rule = Some(rule.rule_id.clone());
+                }
+            }
+
+            i += 1;
+        }
+
+        // Every colliding pair was counted from both sides.
+        priority_conflicts /= 2;
+
+        let (is_valid, reason) = if rules.is_empty() {
+            (false, Symbol::new(env, "empty_rule_set"))
+        } else if duplicate_rule_id {
+            (false, Symbol::new(env, "duplicate_rule_id"))
+        } else if invalid_verification_level {
+            (false, Symbol::new(env, "invalid_verification_level"))
+        } else if invalid_max_amount {
+            (false, Symbol::new(env, "invalid_max_amount"))
+        } else if duplicate_jurisdiction {
+            (false, Symbol::new(env, "duplicate_jurisdiction"))
+        } else {
+            (true, Symbol::new(env, "ok"))
+        };
+
+        RuleSetPreview {
+            is_valid,
+            reason,
+            rule_count: rules.len(),
+            active_rule_count,
+            priority_conflicts,
+            highest_priority_rule,
+        }
+    }
+
+    /// Preview a candidate rule set without activating it.
+    ///
+    /// Read-only and callable by anyone: use it to verify a policy change
+    /// before submitting the admin-only `activate_rule_set` call. A set is
+    /// invalid when it is empty, repeats a `rule_id`, or contains an active
+    /// rule with an unreachable verification level, a non-positive
+    /// `max_amount`, or duplicate jurisdictions. Rules that share a priority
+    /// are reported through `priority_conflicts` but do not invalidate the
+    /// set.
+    pub fn preview_rule_set(env: Env, rules: Vec<ComplianceRule>) -> RuleSetPreview {
+        Self::rule_set_preview(&env, &rules)
+    }
+
+    /// Replace the whole rule set with `rules`, but only after the same
+    /// checks `preview_rule_set` performs pass. Admin-only.
+    ///
+    /// On failure the call panics with `InvalidRuleSet` and the previously
+    /// active rules are left untouched.
+    pub fn activate_rule_set(env: Env, auth: Address, rules: Vec<ComplianceRule>) {
+        crate::shared_admin::require_admin(&env, &auth);
+
+        Self::check_version(&env);
+
+        let preview = Self::rule_set_preview(&env, &rules);
+        if !preview.is_valid {
+            panic_with_error!(&env, ComplianceError::InvalidRuleSet);
+        }
+
+        env.storage()
+            .instance()
+            .set(&Symbol::new(&env, "compliance_rules"), &rules);
+
+        env.events().publish(
+            (Symbol::new(&env, "rule_set_activated"), auth),
+            (preview.rule_count, preview.active_rule_count),
+        );
     }
 }

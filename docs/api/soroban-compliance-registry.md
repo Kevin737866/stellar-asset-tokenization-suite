@@ -26,6 +26,7 @@ The **ComplianceRegistry** contract is the central KYC/AML and transfer rule enf
 | `AccreditationRequired` | 307 | Accredited investor required |
 | `TransferLimitExceeded` | 308 | Transfer limit exceeded |
 | `Unauthorized` | 309 | Caller not authorized |
+| `InvalidRuleSet` | 316 | Rule set failed the policy preview checks |
 
 ### `KYCStatus`
 | Field | Type | Description |
@@ -325,6 +326,60 @@ Updates or inserts a compliance rule.
 **Events:**
 - `compliance_rule_updated` with topics `(rule_name, is_active)`
 
+Activating a rule (`is_active = true`) runs the same checks as
+`preview_rule_set` against the resulting rule set. When they fail the call
+panics with `InvalidRuleSet` and the stored rules are left unchanged.
+Deactivating a rule is always allowed.
+
+---
+
+### `preview_rule_set(env, rules) -> RuleSetPreview`
+
+Read-only check of a candidate rule set. Use it before calling
+`activate_rule_set` so an invalid policy change is caught off-chain.
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `env` | `Env` | Soroban environment |
+| `rules` | `Vec<ComplianceRule>` | Candidate rule set |
+
+**Auth:** None
+
+**Returns:** `RuleSetPreview`
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `is_valid` | `bool` | Whether `activate_rule_set` would accept the set |
+| `reason` | `Symbol` | `ok`, or the first failing check: `empty_rule_set`, `duplicate_rule_id`, `invalid_verification_level`, `invalid_max_amount`, `duplicate_jurisdiction` |
+| `rule_count` | `u32` | Number of rules in the candidate set |
+| `active_rule_count` | `u32` | Number of active rules |
+| `priority_conflicts` | `u32` | Pairs of active rules sharing a priority (advisory, not fatal) |
+| `highest_priority_rule` | `Option<Symbol>` | Rule that decides transfers, or `None` when no rule is active |
+
+Checks only apply to active rules. A verification level above 3 is
+unreachable through `update_kyc_status`, so such a rule would block every
+participant. This entry point performs no state changes.
+
+---
+
+### `activate_rule_set(env, auth, rules)`
+
+Replaces the whole rule set after the `preview_rule_set` checks pass.
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `env` | `Env` | Soroban environment |
+| `auth` | `Address` | Admin address |
+| `rules` | `Vec<ComplianceRule>` | Rule set to activate |
+
+**Auth:** Admin check
+
+**Errors:** `InvalidRuleSet` when the preview checks fail. The previously
+active rules remain in place.
+
+**Events:**
+- `rule_set_activated` with topics `(admin)` and data `(rule_count, active_rule_count)`
+
 ---
 
 ## Event Catalog
@@ -342,3 +397,4 @@ Updates or inserts a compliance rule.
 | `outbound_compliance_check` | `participant, amount, result` | `check_outbound_participant()` |
 | `transfer_limit_check` | `user, amount, result` | `check_transfer_limits()` |
 | `compliance_rule_updated` | `rule_name, is_active` | `update_compliance_rule()` |
+| `rule_set_activated` | `admin` | `activate_rule_set()` |

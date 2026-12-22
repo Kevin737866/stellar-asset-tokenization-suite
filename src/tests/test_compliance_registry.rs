@@ -769,3 +769,209 @@ fn warning_state_halves_the_transfer_limit() {
     assert!(!client.check_transfer_limits(&user, &1));
 }
 
+// ═══════════════════════════════════════════════════════════════════════════════
+// Issue #335: policy preview before activating a rule set
+// ═══════════════════════════════════════════════════════════════════════════════
+
+fn make_rule(
+    env: &Env,
+    id: &str,
+    is_active: bool,
+    min_verification_level: u32,
+    max_amount: i128,
+    priority: u32,
+    jurisdictions: &[&str],
+) -> ComplianceRule {
+    let mut list = Vec::new(env);
+    for jurisdiction in jurisdictions {
+        list.push_back(Symbol::new(env, jurisdiction));
+    }
+    ComplianceRule {
+        rule_id: Symbol::new(env, id),
+        name: Symbol::new(env, id),
+        description: Symbol::new(env, "policy"),
+        is_active,
+        jurisdictions: list,
+        min_verification_level,
+        requires_accreditation: false,
+        max_amount,
+        priority,
+    }
+}
+
+fn rule_set(env: &Env) -> Vec<ComplianceRule> {
+    Vec::from_array(
+        env,
+        [
+            make_rule(env, "rule_a", true, 1, 1_000, 0, &["US"]),
+            make_rule(env, "rule_b", true, 2, 5_000, 1, &["EU"]),
+            make_rule(env, "rule_c", false, 3, 10_000, 2, &["UK"]),
+        ],
+    )
+}
+
+#[test]
+fn preview_accepts_valid_rule_set() {
+    let (env, _admin, client) = setup();
+    let preview = client.preview_rule_set(&rule_set(&env));
+
+    assert!(preview.is_valid);
+    assert_eq!(preview.reason, Symbol::new(&env, "ok"));
+    assert_eq!(preview.rule_count, 3);
+    assert_eq!(preview.active_rule_count, 2);
+    assert_eq!(preview.priority_conflicts, 0);
+    assert_eq!(
+        preview.highest_priority_rule,
+        Some(Symbol::new(&env, "rule_a"))
+    );
+}
+
+#[test]
+fn preview_rejects_empty_rule_set() {
+    let (env, _admin, client) = setup();
+    let preview = client.preview_rule_set(&Vec::new(&env));
+
+    assert!(!preview.is_valid);
+    assert_eq!(preview.reason, Symbol::new(&env, "empty_rule_set"));
+    assert_eq!(preview.rule_count, 0);
+    assert_eq!(preview.active_rule_count, 0);
+    assert!(preview.highest_priority_rule.is_none());
+}
+
+#[test]
+fn preview_rejects_duplicate_rule_ids() {
+    let (env, _admin, client) = setup();
+    let mut rules = rule_set(&env);
+    rules.push_back(make_rule(&env, "rule_a", true, 1, 2_000, 3, &["CA"]));
+
+    let preview = client.preview_rule_set(&rules);
+    assert!(!preview.is_valid);
+    assert_eq!(preview.reason, Symbol::new(&env, "duplicate_rule_id"));
+}
+
+#[test]
+fn preview_rejects_unreachable_verification_level() {
+    let (env, _admin, client) = setup();
+    let mut rules = rule_set(&env);
+    rules.set(0, make_rule(&env, "rule_a", true, 4, 1_000, 0, &["US"]));
+
+    let preview = client.preview_rule_set(&rules);
+    assert!(!preview.is_valid);
+    assert_eq!(
+        preview.reason,
+        Symbol::new(&env, "invalid_verification_level")
+    );
+}
+
+#[test]
+fn preview_rejects_non_positive_max_amount() {
+    let (env, _admin, client) = setup();
+    let mut rules = rule_set(&env);
+    rules.set(1, make_rule(&env, "rule_b", true, 2, 0, 1, &["EU"]));
+
+    let preview = client.preview_rule_set(&rules);
+    assert!(!preview.is_valid);
+    assert_eq!(preview.reason, Symbol::new(&env, "invalid_max_amount"));
+}
+
+#[test]
+fn preview_rejects_duplicate_jurisdictions() {
+    let (env, _admin, client) = setup();
+    let mut rules = rule_set(&env);
+    rules.set(
+        0,
+        make_rule(&env, "rule_a", true, 1, 1_000, 0, &["US", "US"]),
+    );
+
+    let preview = client.preview_rule_set(&rules);
+    assert!(!preview.is_valid);
+    assert_eq!(preview.reason, Symbol::new(&env, "duplicate_jurisdiction"));
+}
+
+#[test]
+fn preview_reports_priority_conflicts_without_invalidating() {
+    let (env, _admin, client) = setup();
+    let rules = Vec::from_array(
+        &env,
+        [
+            make_rule(&env, "rule_a", true, 1, 1_000, 5, &["US"]),
+            make_rule(&env, "rule_b", true, 1, 1_000, 5, &["EU"]),
+            make_rule(&env, "rule_c", false, 1, 1_000, 5, &["UK"]),
+        ],
+    );
+
+    let preview = client.preview_rule_set(&rules);
+    assert!(preview.is_valid);
+    assert_eq!(preview.reason, Symbol::new(&env, "ok"));
+    assert_eq!(preview.priority_conflicts, 1);
+}
+
+#[test]
+fn preview_does_not_change_the_active_rule_set() {
+    let (env, _admin, client) = setup();
+    let before = client.get_compliance_rules();
+
+    let _ = client.preview_rule_set(&Vec::new(&env));
+    let _ = client.preview_rule_set(&rule_set(&env));
+
+    let after = client.get_compliance_rules();
+    assert_eq!(before, after);
+}
+
+#[test]
+fn activate_rule_set_replaces_the_stored_rules() {
+    let (env, admin, client) = setup();
+    client.activate_rule_set(&admin, &rule_set(&env));
+
+    let stored = client.get_compliance_rules();
+    assert_eq!(stored.len(), 3);
+    assert_eq!(stored.get(0).unwrap().rule_id, Symbol::new(&env, "rule_a"));
+}
+
+#[test]
+#[should_panic]
+fn activate_rule_set_rejects_non_admin() {
+    let (env, _admin, client) = setup();
+    let attacker = Address::generate(&env);
+    client.activate_rule_set(&attacker, &rule_set(&env));
+}
+
+#[test]
+fn activate_invalid_rule_set_leaves_existing_rules_untouched() {
+    let (env, admin, client) = setup();
+    let before = client.get_compliance_rules();
+
+    let mut rules = rule_set(&env);
+    rules.push_back(make_rule(&env, "rule_a", true, 1, 2_000, 3, &["CA"]));
+
+    let result = client.try_activate_rule_set(&admin, &rules);
+    assert!(result.is_err());
+
+    let after = client.get_compliance_rules();
+    assert_eq!(before, after);
+}
+
+#[test]
+fn update_compliance_rule_allows_deactivation() {
+    let (env, admin, client) = setup();
+    let mut rule = client.get_compliance_rules().get(0).unwrap();
+    rule.is_active = false;
+
+    client.update_compliance_rule(&admin, &rule);
+    assert!(!client.get_compliance_rules().get(0).unwrap().is_active);
+}
+
+#[test]
+fn update_compliance_rule_rejects_invalid_activation() {
+    let (env, admin, client) = setup();
+    let before = client.get_compliance_rules();
+
+    let mut rule = before.get(1).unwrap();
+    rule.min_verification_level = 9;
+
+    let result = client.try_update_compliance_rule(&admin, &rule);
+    assert!(result.is_err());
+
+    let after = client.get_compliance_rules();
+    assert_eq!(before, after);
+}
