@@ -30,6 +30,7 @@ pub enum ComplianceError {
     DelegateNotFound = 13,
     InvalidDateRange = 14,
     ReportTooLarge = 15,
+    ReviewQueueFull = 16,
 }
 
 #[contracttype]
@@ -132,6 +133,27 @@ pub struct ComplianceReport {
     pub entries: Vec<ReportEntry>,
 }
 
+/// Issue #334: A single entry in the investor manual-review queue.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InvestorReviewEntry {
+    pub investor: Address,
+    pub reason: Symbol,
+    pub added_at: u64,
+    pub is_resolved: bool,
+}
+
+/// Issue #334: Paginated response for the investor review queue.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InvestorReviewPage {
+    pub entries: Vec<InvestorReviewEntry>,
+    pub total: u64,
+    pub offset: u64,
+    pub limit: u64,
+    pub has_more: bool,
+}
+
 // ... (around line 58)
 #[contract]
 pub struct ComplianceRegistry;
@@ -144,12 +166,12 @@ pub struct ComplianceRegistry;
 fn utc_calendar(timestamp: u64) -> (i64, u32) {
     let z = (timestamp / SECONDS_PER_DAY) as i64 + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;                                     // [0, 146096]
+    let doe = z - era * 146_097; // [0, 146096]
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365; // [0, 399]
     let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);                // [0, 365]
-    let mp = (5 * doy + 2) / 153;                                    // [0, 11]
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };                    // [1, 12]
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
+    let mp = (5 * doy + 2) / 153; // [0, 11]
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }; // [1, 12]
     (if m <= 2 { y + 1 } else { y }, m as u32)
 }
 
@@ -521,7 +543,11 @@ impl ComplianceRegistry {
         let result = Self::check_compliance_internal(env.clone(), from.clone(), to.clone(), amount);
 
         env.events().publish(
-            (Symbol::new(&env, "compliance_check"), from.clone(), to.clone()),
+            (
+                Symbol::new(&env, "compliance_check"),
+                from.clone(),
+                to.clone(),
+            ),
             (amount, result),
         );
 
@@ -560,7 +586,11 @@ impl ComplianceRegistry {
         );
 
         env.events().publish(
-            (Symbol::new(&env, "compliance_check"), from.clone(), to.clone()),
+            (
+                Symbol::new(&env, "compliance_check"),
+                from.clone(),
+                to.clone(),
+            ),
             (amount, result),
         );
 
@@ -694,92 +724,92 @@ impl ComplianceRegistry {
     }
 
     fn evaluate_regulatory_rules(env: Env, from: Address, to: Address, amount: i128) -> bool {
-    let rules: Vec<ComplianceRule> = env
-        .storage()
-        .instance()
-        .get(&Symbol::new(&env, "compliance_rules"))
-        .unwrap_or(Vec::new(&env));
+        let rules: Vec<ComplianceRule> = env
+            .storage()
+            .instance()
+            .get(&Symbol::new(&env, "compliance_rules"))
+            .unwrap_or(Vec::new(&env));
 
-    let from_kyc = Self::get_kyc_status(env.clone(), from);
-    let to_kyc = Self::get_kyc_status(env.clone(), to);
-    let from_jurisdiction = from_kyc.jurisdiction.clone();
-    let to_jurisdiction = to_kyc.jurisdiction.clone();
+        let from_kyc = Self::get_kyc_status(env.clone(), from);
+        let to_kyc = Self::get_kyc_status(env.clone(), to);
+        let from_jurisdiction = from_kyc.jurisdiction.clone();
+        let to_jurisdiction = to_kyc.jurisdiction.clone();
 
-    // Collect active rules that apply to this transfer
-    let mut applicable = Vec::new(&env);
-    for rule in rules.iter() {
-        if rule.is_active
-            && Self::rule_applies_to_transfer(
-                &env,
-                &rule,
-                from_jurisdiction.clone(),
-                to_jurisdiction.clone(),
-            )
-        {
-            applicable.push_back(rule.clone());
-        }
-    }
-
-    if applicable.is_empty() {
-        return true;
-    }
-
-    // Sort by priority ascending (0 = highest priority first)
-    let len = applicable.len();
-    for i in 0..len {
-        for j in 0..(len - i - 1) {
-            let a = applicable.get(j).unwrap();
-            let b = applicable.get(j + 1).unwrap();
-            if a.priority > b.priority {
-                applicable.set(j, b);
-                applicable.set(j + 1, a);
+        // Collect active rules that apply to this transfer
+        let mut applicable = Vec::new(&env);
+        for rule in rules.iter() {
+            if rule.is_active
+                && Self::rule_applies_to_transfer(
+                    &env,
+                    &rule,
+                    from_jurisdiction.clone(),
+                    to_jurisdiction.clone(),
+                )
+            {
+                applicable.push_back(rule.clone());
             }
         }
-    }
 
-    // Highest priority rule decides
-    let mut final_result = true;
-    let mut winner_id: Option<Symbol> = None;
-    let mut is_first = true;
-
-    for rule in applicable.iter() {
-        let mut passes = true;
-
-        if from_kyc.verification_level < rule.min_verification_level
-            || to_kyc.verification_level < rule.min_verification_level
-        {
-            passes = false;
+        if applicable.is_empty() {
+            return true;
         }
 
-        if rule.requires_accreditation && (!from_kyc.is_accredited || !to_kyc.is_accredited) {
-            passes = false;
-        }
-
-        if amount > rule.max_amount {
-            passes = false;
-        }
-
-        if is_first {
-            final_result = passes;
-            winner_id = Some(rule.rule_id.clone());
-            is_first = false;
-        } else if passes != final_result {
-            // Conflict detected — higher priority already won
-            if let Some(ref winner) = winner_id {
-                env.events().publish(
-                    (
-                        Symbol::new(&env, "rule_conflict_detected"),
-                        winner.clone(),
-                        rule.rule_id.clone(),
-                    ),
-                    (rule.priority, amount),
-                );
+        // Sort by priority ascending (0 = highest priority first)
+        let len = applicable.len();
+        for i in 0..len {
+            for j in 0..(len - i - 1) {
+                let a = applicable.get(j).unwrap();
+                let b = applicable.get(j + 1).unwrap();
+                if a.priority > b.priority {
+                    applicable.set(j, b);
+                    applicable.set(j + 1, a);
+                }
             }
         }
-    }
 
-    final_result
-}
+        // Highest priority rule decides
+        let mut final_result = true;
+        let mut winner_id: Option<Symbol> = None;
+        let mut is_first = true;
+
+        for rule in applicable.iter() {
+            let mut passes = true;
+
+            if from_kyc.verification_level < rule.min_verification_level
+                || to_kyc.verification_level < rule.min_verification_level
+            {
+                passes = false;
+            }
+
+            if rule.requires_accreditation && (!from_kyc.is_accredited || !to_kyc.is_accredited) {
+                passes = false;
+            }
+
+            if amount > rule.max_amount {
+                passes = false;
+            }
+
+            if is_first {
+                final_result = passes;
+                winner_id = Some(rule.rule_id.clone());
+                is_first = false;
+            } else if passes != final_result {
+                // Conflict detected — higher priority already won
+                if let Some(ref winner) = winner_id {
+                    env.events().publish(
+                        (
+                            Symbol::new(&env, "rule_conflict_detected"),
+                            winner.clone(),
+                            rule.rule_id.clone(),
+                        ),
+                        (rule.priority, amount),
+                    );
+                }
+            }
+        }
+
+        final_result
+    }
     fn rule_applies_to_transfer(
         env: &Env,
         rule: &ComplianceRule,
@@ -941,7 +971,9 @@ impl ComplianceRegistry {
         let current_time = env.ledger().timestamp();
         let limits = Self::effective_limits(&env, limits, &user, current_time);
 
-        amount <= limits.remaining_daily && amount <= limits.remaining_monthly && amount <= limits.remaining_annual
+        amount <= limits.remaining_daily
+            && amount <= limits.remaining_monthly
+            && amount <= limits.remaining_annual
     }
 
     /// Applies the calendar-aligned resets to `limits` (Issue #113).
@@ -1197,7 +1229,11 @@ impl ComplianceRegistry {
             .set(&Symbol::new(&env, "external_checks"), &checks);
 
         env.events().publish(
-            (Symbol::new(&env, "external_check_submitted"), delegate, user),
+            (
+                Symbol::new(&env, "external_check_submitted"),
+                delegate,
+                user,
+            ),
             (result, evidence_hash, timestamp),
         );
     }
@@ -1222,7 +1258,12 @@ impl ComplianceRegistry {
     // ── Issue #123: configurable risk score thresholds ────────────────────────
 
     /// Set risk score thresholds for a specific asset type. Admin-only.
-    pub fn set_risk_thresholds(env: Env, auth: Address, asset_type: Symbol, thresholds: RiskThresholds) {
+    pub fn set_risk_thresholds(
+        env: Env,
+        auth: Address,
+        asset_type: Symbol,
+        thresholds: RiskThresholds,
+    ) {
         crate::shared_admin::require_admin(&env, &auth);
 
         Self::check_version(&env);
@@ -1239,7 +1280,10 @@ impl ComplianceRegistry {
 
         env.events().publish(
             (Symbol::new(&env, "risk_thresholds_set"), asset_type),
-            (thresholds.max_risk_score, thresholds.require_aml_clearance_above),
+            (
+                thresholds.max_risk_score,
+                thresholds.require_aml_clearance_above,
+            ),
         );
     }
 
@@ -1272,7 +1316,12 @@ impl ComplianceRegistry {
     /// - `SUSPICIOUS_ACTIVITY` — entries logged as `suspicious`
     ///
     /// The date window (`end - start`) must not exceed 90 days (in seconds).
-    pub fn generate_report(env: Env, report_type: Symbol, start: u64, end: u64) -> ComplianceReport {
+    pub fn generate_report(
+        env: Env,
+        report_type: Symbol,
+        start: u64,
+        end: u64,
+    ) -> ComplianceReport {
         // Validate the date range.
         if end <= start {
             panic_with_error!(&env, ComplianceError::InvalidDateRange);
@@ -1331,6 +1380,132 @@ impl ComplianceRegistry {
             start,
             end,
             entries,
+        }
+    }
+
+    // ── Issue #334: paginated investor review queue ───────────────────────────
+
+    /// Upper bound on the `limit` argument accepted by `get_review_queue`.
+    const MAX_ITERATIONS: u64 = 100;
+
+    /// Add `investor` to the manual review queue with a `reason` symbol.
+    /// Admin-only. If the investor already has an unresolved entry in the
+    /// queue, the existing entry is left unchanged.
+    pub fn add_to_review_queue(env: Env, auth: Address, investor: Address, reason: Symbol) {
+        crate::shared_admin::require_admin(&env, &auth);
+
+        Self::check_version(&env);
+
+        let queue_key = Symbol::new(&env, "review_queue");
+        let mut queue: Vec<InvestorReviewEntry> = env
+            .storage()
+            .instance()
+            .get(&queue_key)
+            .unwrap_or(Vec::new(&env));
+
+        // Avoid duplicate unresolved entries for the same investor.
+        let already_queued = queue
+            .iter()
+            .any(|e| e.investor == investor && !e.is_resolved);
+
+        if !already_queued {
+            queue.push_back(InvestorReviewEntry {
+                investor: investor.clone(),
+                reason: reason.clone(),
+                added_at: env.ledger().timestamp(),
+                is_resolved: false,
+            });
+            env.storage().instance().set(&queue_key, &queue);
+        }
+
+        env.events().publish(
+            (Symbol::new(&env, "review_queue_added"), investor, auth),
+            reason,
+        );
+    }
+
+    /// Resolve an investor's pending review entry. Admin-only.
+    ///
+    /// Marks the first unresolved entry for `investor` as resolved so the
+    /// audit trail is preserved. If no unresolved entry exists the call is a
+    /// no-op.
+    pub fn remove_from_review_queue(env: Env, auth: Address, investor: Address) {
+        crate::shared_admin::require_admin(&env, &auth);
+
+        Self::check_version(&env);
+
+        let queue_key = Symbol::new(&env, "review_queue");
+        let queue: Vec<InvestorReviewEntry> = env
+            .storage()
+            .instance()
+            .get(&queue_key)
+            .unwrap_or(Vec::new(&env));
+
+        let mut new_queue = Vec::<InvestorReviewEntry>::new(&env);
+        let mut resolved_one = false;
+        for entry in queue.iter() {
+            if !resolved_one && entry.investor == investor && !entry.is_resolved {
+                new_queue.push_back(InvestorReviewEntry {
+                    is_resolved: true,
+                    ..entry.clone()
+                });
+                resolved_one = true;
+            } else {
+                new_queue.push_back(entry.clone());
+            }
+        }
+
+        env.storage().instance().set(&queue_key, &new_queue);
+
+        env.events().publish(
+            (Symbol::new(&env, "review_queue_resolved"), investor, auth),
+            Symbol::new(&env, "resolved"),
+        );
+    }
+
+    /// Return a page of investor review entries, ordered by insertion.
+    ///
+    /// `offset` is the zero-based index of the first entry to return.
+    /// `limit` is capped at `MAX_ITERATIONS` (100). Both unresolved and
+    /// resolved entries are included so callers can inspect the full history.
+    pub fn get_review_queue(env: Env, offset: u64, limit: u64) -> InvestorReviewPage {
+        let effective_limit = if limit > Self::MAX_ITERATIONS {
+            Self::MAX_ITERATIONS
+        } else {
+            limit
+        };
+
+        let queue_key = Symbol::new(&env, "review_queue");
+        let queue: Vec<InvestorReviewEntry> = env
+            .storage()
+            .instance()
+            .get(&queue_key)
+            .unwrap_or(Vec::new(&env));
+
+        let total = queue.len() as u64;
+
+        let mut entries = Vec::<InvestorReviewEntry>::new(&env);
+        let mut idx: u64 = 0;
+        for entry in queue.iter() {
+            if idx < offset {
+                idx += 1;
+                continue;
+            }
+            if entries.len() as u64 >= effective_limit {
+                break;
+            }
+            entries.push_back(entry.clone());
+            idx += 1;
+        }
+
+        let has_more = offset + (entries.len() as u64) < total;
+
+        InvestorReviewPage {
+            entries,
+            total,
+            offset,
+            limit: effective_limit,
+            has_more,
         }
     }
 }
