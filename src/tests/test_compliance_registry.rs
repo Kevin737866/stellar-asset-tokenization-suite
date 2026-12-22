@@ -1,14 +1,10 @@
 #![cfg(test)]
 
-use soroban_sdk::{
-    testutils::Address as _,
-    testutils::Ledger as _,
-    Address, Env, Symbol, Vec,
-};
+use soroban_sdk::{testutils::Address as _, testutils::Ledger as _, Address, Env, Symbol, Vec};
 
 use crate::compliance_registry::{
-    ComplianceRegistry, ComplianceRegistryClient, ComplianceError, ComplianceRule, KYCStatus,
-    KycState, TransferLimits,
+    ComplianceError, ComplianceRegistry, ComplianceRegistryClient, ComplianceRule,
+    InvestorReviewEntry, KYCStatus, KycState, TransferLimits,
 };
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -569,7 +565,6 @@ fn test_same_priority_does_not_crash() {
     assert!(result == true || result == false);
 }
 
-
 // ═══════════════════════════════════════════════════════════════════════════════
 // Issue #113: calendar-aligned transfer limit resets
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -585,12 +580,7 @@ const JUN_2026: u64 = 1_780_268_800;
 /// 2027-01-01T00:00:00Z
 const NEW_YEAR_2027: u64 = 1_798_761_600;
 
-fn limits(
-    daily: i128,
-    monthly: i128,
-    annual: i128,
-    last_reset: u64,
-) -> TransferLimits {
+fn limits(daily: i128, monthly: i128, annual: i128, last_reset: u64) -> TransferLimits {
     TransferLimits {
         daily_limit: daily,
         monthly_limit: monthly,
@@ -610,8 +600,7 @@ fn daily_limit_resets_at_the_utc_midnight_boundary() {
     let user = Address::generate(&env);
 
     // 2026-01-01T23:00:00Z
-    env.ledger()
-        .set_timestamp(NEW_YEAR_2026 + 23 * 3_600);
+    env.ledger().set_timestamp(NEW_YEAR_2026 + 23 * 3_600);
     client.set_transfer_limits(&admin, &user, &limits(100, 1_000, 10_000, 0));
 
     // Spend the whole daily allowance.
@@ -757,11 +746,7 @@ fn warning_state_halves_the_transfer_limit() {
     kyc.expiry_date = env.ledger().timestamp() + 3 * 86_400;
     client.update_kyc_status(&admin, &user, &kyc);
 
-    client.set_transfer_limits(
-        &admin,
-        &user,
-        &limits(1_000, 1_000_000, 1_000_000, 0),
-    );
+    client.set_transfer_limits(&admin, &user, &limits(1_000, 1_000_000, 1_000_000, 0));
 
     // A participant inside the grace period may move up to half of their
     // normal limit.
@@ -769,3 +754,154 @@ fn warning_state_halves_the_transfer_limit() {
     assert!(!client.check_transfer_limits(&user, &1));
 }
 
+// ═══════════════════════════════════════════════════════════════════════════════
+// Issue #334: paginated investor review queue
+// ═══════════════════════════════════════════════════════════════════════════════
+
+#[test]
+fn add_investor_to_review_queue() {
+    let (env, admin, client) = setup();
+    let investor = Address::generate(&env);
+
+    client.add_to_review_queue(&admin, &investor, &Symbol::new(&env, "high_risk"));
+
+    let page = client.get_review_queue(&0, &10);
+    assert_eq!(page.total, 1);
+    assert_eq!(page.entries.len(), 1);
+    let entry = page.entries.get(0).unwrap();
+    assert_eq!(entry.investor, investor);
+    assert_eq!(entry.reason, Symbol::new(&env, "high_risk"));
+    assert!(!entry.is_resolved);
+}
+
+#[test]
+fn add_duplicate_investor_to_review_queue_is_idempotent() {
+    let (env, admin, client) = setup();
+    let investor = Address::generate(&env);
+
+    client.add_to_review_queue(&admin, &investor, &Symbol::new(&env, "aml_flag"));
+    client.add_to_review_queue(&admin, &investor, &Symbol::new(&env, "aml_flag"));
+
+    let page = client.get_review_queue(&0, &10);
+    let unresolved: u32 = page.entries.iter().filter(|e| !e.is_resolved).count() as u32;
+    assert_eq!(unresolved, 1);
+}
+
+#[test]
+fn remove_investor_from_review_queue_marks_resolved() {
+    let (env, admin, client) = setup();
+    let investor = Address::generate(&env);
+
+    client.add_to_review_queue(&admin, &investor, &Symbol::new(&env, "pep"));
+    client.remove_from_review_queue(&admin, &investor);
+
+    let page = client.get_review_queue(&0, &10);
+    assert_eq!(page.total, 1); // audit trail preserved
+    let entry = page.entries.get(0).unwrap();
+    assert!(entry.is_resolved);
+}
+
+#[test]
+fn remove_nonexistent_investor_from_review_queue_is_noop() {
+    let (env, admin, client) = setup();
+    let investor = Address::generate(&env);
+    let stranger = Address::generate(&env);
+
+    client.add_to_review_queue(&admin, &investor, &Symbol::new(&env, "risk"));
+    client.remove_from_review_queue(&admin, &stranger);
+
+    let page = client.get_review_queue(&0, &10);
+    assert_eq!(page.total, 1);
+    assert!(!page.entries.get(0).unwrap().is_resolved);
+}
+
+#[test]
+fn get_review_queue_pagination_offset_and_limit() {
+    let (env, admin, client) = setup();
+
+    for _ in 0..5u32 {
+        let inv = Address::generate(&env);
+        client.add_to_review_queue(&admin, &inv, &Symbol::new(&env, "risk"));
+    }
+
+    let page1 = client.get_review_queue(&0, &2);
+    assert_eq!(page1.entries.len(), 2);
+    assert_eq!(page1.total, 5);
+    assert_eq!(page1.offset, 0);
+    assert_eq!(page1.limit, 2);
+    assert!(page1.has_more);
+
+    let page2 = client.get_review_queue(&2, &2);
+    assert_eq!(page2.entries.len(), 2);
+    assert!(page2.has_more);
+
+    let page3 = client.get_review_queue(&4, &2);
+    assert_eq!(page3.entries.len(), 1);
+    assert!(!page3.has_more);
+}
+
+#[test]
+fn get_review_queue_offset_beyond_total_returns_empty() {
+    let (env, admin, client) = setup();
+    let investor = Address::generate(&env);
+
+    client.add_to_review_queue(&admin, &investor, &Symbol::new(&env, "risk"));
+
+    let page = client.get_review_queue(&100, &10);
+    assert_eq!(page.entries.len(), 0);
+    assert_eq!(page.total, 1);
+    assert!(!page.has_more);
+}
+
+#[test]
+fn get_review_queue_limit_capped_at_max_iterations() {
+    let (env, admin, client) = setup();
+
+    for _ in 0..3u32 {
+        let inv = Address::generate(&env);
+        client.add_to_review_queue(&admin, &inv, &Symbol::new(&env, "risk"));
+    }
+
+    // Request more than MAX_ITERATIONS (100); the returned limit must be 100.
+    let page = client.get_review_queue(&0, &200);
+    assert_eq!(page.limit, 100);
+    assert_eq!(page.entries.len(), 3);
+    assert!(!page.has_more);
+}
+
+#[test]
+#[should_panic]
+fn add_to_review_queue_rejects_non_admin() {
+    let (env, _, client) = setup();
+    let attacker = Address::generate(&env);
+    let investor = Address::generate(&env);
+    client.add_to_review_queue(&attacker, &investor, &Symbol::new(&env, "risk"));
+}
+
+#[test]
+#[should_panic]
+fn remove_from_review_queue_rejects_non_admin() {
+    let (env, admin, client) = setup();
+    let attacker = Address::generate(&env);
+    let investor = Address::generate(&env);
+    client.add_to_review_queue(&admin, &investor, &Symbol::new(&env, "risk"));
+    client.remove_from_review_queue(&attacker, &investor);
+}
+
+#[test]
+fn resolved_investor_can_be_re_added_to_review_queue() {
+    let (env, admin, client) = setup();
+    let investor = Address::generate(&env);
+
+    client.add_to_review_queue(&admin, &investor, &Symbol::new(&env, "aml"));
+    client.remove_from_review_queue(&admin, &investor);
+
+    // Re-adding after resolution is allowed.
+    client.add_to_review_queue(&admin, &investor, &Symbol::new(&env, "new_flag"));
+
+    let page = client.get_review_queue(&0, &10);
+    // Two entries total: one resolved, one unresolved.
+    assert_eq!(page.total, 2);
+    let unresolved: u32 = page.entries.iter().filter(|e| !e.is_resolved).count() as u32;
+    assert_eq!(unresolved, 1);
+}
