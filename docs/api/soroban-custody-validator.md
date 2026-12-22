@@ -344,6 +344,45 @@ Returns the most recent valid attestation for an asset.
 
 ---
 
+### `get_expiring_attestations(env, within_seconds, cursor, limit) -> (Vec<ExpiringAttestation>, Option<u64>)`
+
+Issue #363. Lists valid attestations whose coverage expires within
+`within_seconds`, in ascending attestation id order.
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `env` | `Env` | Soroban environment |
+| `within_seconds` | `u64` | Look-ahead window; `0` returns only already-expired attestations |
+| `cursor` | `u64` | Id to start after (`0` for the first page) |
+| `limit` | `u32` | Page size, clamped to `MAX_ITERATIONS` (100) |
+
+**Returns:** `(Vec<ExpiringAttestation>, Option<u64>)` — the page and the
+continuation cursor, or `None` when the scan reached the end.
+
+`ExpiringAttestation` fields:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `attestation_id` | `u64` | Attestation id |
+| `asset_id` | `Address` | Attested asset |
+| `custodian` | `Address` | Custodian that signed the attestation |
+| `expires_at` | `u64` | Expiry timestamp |
+| `seconds_remaining` | `u64` | Time left, `0` once expired |
+| `is_expired` | `bool` | Whether coverage already lapsed |
+
+Already-expired attestations are included so lapsed coverage stays visible;
+explicitly invalidated attestations are skipped. The scan examines at most
+`MAX_ITERATIONS` attestations per call, keeping gas predictable.
+
+---
+
+### `is_attestation_expiring(env, attestation_id, within_seconds) -> bool`
+
+Issue #363. True when the attestation exists, is still valid, and expires at
+or before `now + within_seconds`. Read-only.
+
+---
+
 ### `get_dispute(env, dispute_id) -> DisputeRecord`
 
 Returns dispute record details.

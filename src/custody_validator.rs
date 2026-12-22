@@ -108,6 +108,19 @@ pub struct CustodyAttestation {
     pub expires_at: u64,
 }
 
+/// Issue #363: one row of the expiring custody proof query.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExpiringAttestation {
+    pub attestation_id: u64,
+    pub asset_id: Address,
+    pub custodian: Address,
+    pub expires_at: u64,
+    /// Seconds until `expires_at`; 0 once the attestation has expired.
+    pub seconds_remaining: u64,
+    pub is_expired: bool,
+}
+
 #[contracttype]
 #[derive(Clone)]
 pub struct CustodianRegistry {
@@ -2497,6 +2510,94 @@ impl CustodyValidator {
         };
 
         (page, next_cursor)
+    }
+
+    // ── Issue #363: expiring custody proof query ──────────────────────────────
+
+    /// Attestations whose coverage expires within `within_seconds`, ordered by
+    /// attestation id.
+    ///
+    /// The scan starts after `cursor`, examines at most `MAX_ITERATIONS`
+    /// attestations and returns at most `limit` matches (`limit` is clamped to
+    /// `MAX_ITERATIONS`). The second tuple element is the continuation cursor
+    /// — the id of the last attestation examined — or `None` once the scan
+    /// reached the end of the attestation range.
+    ///
+    /// Already-expired attestations are included with `is_expired = true` and
+    /// `seconds_remaining = 0` so lapsed coverage is visible instead of being
+    /// silently dropped. Explicitly invalidated attestations are skipped.
+    pub fn get_expiring_attestations(
+        env: Env,
+        within_seconds: u64,
+        cursor: u64,
+        limit: u32,
+    ) -> (Vec<ExpiringAttestation>, Option<u64>) {
+        let attestation_count: u64 = env
+            .storage()
+            .instance()
+            .get(&Symbol::new(&env, "attestation_count"))
+            .unwrap_or(0u64);
+
+        if cursor >= attestation_count {
+            return (Vec::new(&env), None);
+        }
+
+        let capped_limit = if limit == 0 || limit > MAX_ITERATIONS {
+            MAX_ITERATIONS
+        } else {
+            limit
+        };
+
+        let now = env.ledger().timestamp();
+        let cutoff = now.saturating_add(within_seconds);
+
+        let mut page = Vec::<ExpiringAttestation>::new(&env);
+        let mut matches = 0u32;
+        let mut examined = 0u32;
+        let mut last_examined = cursor;
+        let mut id = cursor + 1;
+
+        while id <= attestation_count && examined < MAX_ITERATIONS && matches < capped_limit {
+            examined += 1;
+            last_examined = id;
+
+            if let Some(attestation) = Self::read_attestation(&env, &id) {
+                if attestation.is_valid && attestation.expires_at <= cutoff {
+                    page.push_back(ExpiringAttestation {
+                        attestation_id: id,
+                        asset_id: attestation.asset_id,
+                        custodian: attestation.custodian,
+                        expires_at: attestation.expires_at,
+                        seconds_remaining: attestation.expires_at.saturating_sub(now),
+                        is_expired: now > attestation.expires_at,
+                    });
+                    matches += 1;
+                }
+            }
+
+            id += 1;
+        }
+
+        let next_cursor = if id <= attestation_count {
+            Some(last_examined)
+        } else {
+            None
+        };
+
+        (page, next_cursor)
+    }
+
+    /// True when `attestation_id` exists, is still valid, and expires at or
+    /// before `now + within_seconds`. Read-only.
+    pub fn is_attestation_expiring(env: Env, attestation_id: u64, within_seconds: u64) -> bool {
+        match Self::read_attestation(&env, &attestation_id) {
+            Some(attestation) => {
+                attestation.is_valid
+                    && attestation.expires_at
+                        <= env.ledger().timestamp().saturating_add(within_seconds)
+            }
+            None => false,
+        }
     }
 }
 
