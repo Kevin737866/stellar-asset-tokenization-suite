@@ -9,8 +9,9 @@ use soroban_sdk::{
 use crate::{
     compliance_registry::{ComplianceRegistry, ComplianceRegistryClient},
     dividend_distributor::{
-        BoostConfig, DividendConfig, DividendDistributor, DividendDistributorClient, DividendError,
-        DEFAULT_MIN_CLAIM_WINDOW, BOOST_TIER_30D, BOOST_TIER_365D,
+        BoostConfig, DistributionCategory, DividendConfig, DividendDistributor,
+        DividendDistributorClient, DividendError, DEFAULT_MIN_CLAIM_WINDOW, BOOST_TIER_30D,
+        BOOST_TIER_365D,
     },
     rwa_token::{RWAToken, RWATokenClient},
 };

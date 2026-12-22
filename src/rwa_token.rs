@@ -36,6 +36,10 @@ pub enum RWATokenError {
     AlreadyAtLatestVersion = 16,
     TokenPaused = 17,
     InvalidBatch = 18,
+    InsufficientAllowance = 19,
+    MetadataLimitExceeded = 20,
+    MetadataKeyImmutable = 21,
+    MetadataValueTooLong = 22,
 }
 
 #[contracttype]
@@ -563,7 +567,7 @@ impl RWAToken {
         );
     }
 
-    pub fn get_token_info(env: Env) -> TokenInfo {
+    fn read_allowances(env: &Env) -> Map<(Address, Address), i128> {
         env.storage()
             .instance()
             .get(&allowances_key(env))
