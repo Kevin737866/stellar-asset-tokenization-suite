@@ -901,3 +901,172 @@ fn proof_with_insufficient_insurance_is_rejected() {
     assert!(!client.validate_proof(&proof));
     assert_event_published(&env, "custody_proof_rejected");
 }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Issue #363: expiry query for custody proofs nearing expiration
+// ═══════════════════════════════════════════════════════════════════════════════
+
+fn submit_expiring_attestation(
+    env: &Env,
+    client: &CustodyValidatorClient<'static>,
+    admin: &Address,
+    custodian: &Address,
+    expires_in: u64,
+) -> u64 {
+    let asset = Address::generate(env);
+    let attestation = make_attestation(
+        env,
+        &asset,
+        custodian,
+        &Symbol::new(env, "real_estate"),
+        expires_in,
+    );
+    client.submit_attestation(&attestation)
+}
+
+fn setup_custodian_with_asset_type(
+    env: &Env,
+    client: &CustodyValidatorClient<'static>,
+    admin: &Address,
+) -> Address {
+    let custodian = Address::generate(env);
+    register_custodian(
+        env,
+        client,
+        admin,
+        &custodian,
+        Vec::from_array(env, [Symbol::new(env, "real_estate")]),
+    );
+    custodian
+}
+
+#[test]
+fn expiring_query_returns_empty_when_no_attestations() {
+    let (env, _admin, _oracle, client) = setup();
+    let (page, cursor) = client.get_expiring_attestations(&86400, &0, &10);
+
+    assert!(page.is_empty());
+    assert_eq!(cursor, None);
+    assert!(!client.is_attestation_expiring(&1, &86400));
+}
+
+#[test]
+fn expiring_query_filters_by_window() {
+    let (env, admin, _oracle, client) = setup();
+    let custodian = setup_custodian_with_asset_type(&env, &client, &admin);
+
+    let soon = submit_expiring_attestation(&env, &client, &admin, &custodian, 3600);
+    let later = submit_expiring_attestation(&env, &client, &admin, &custodian, 86400 * 30);
+
+    let (page, cursor) = client.get_expiring_attestations(&7200, &0, &10);
+    let mut ids = Vec::<u64>::new(&env);
+    for entry in page.iter() {
+        ids.push_back(entry.attestation_id);
+    }
+
+    assert_eq!(ids, Vec::from_array(&env, [soon]));
+    assert_eq!(cursor, None);
+    assert!(client.is_attestation_expiring(&soon, &7200));
+    assert!(!client.is_attestation_expiring(&later, &7200));
+}
+
+#[test]
+fn expiring_query_reports_seconds_remaining() {
+    let (env, admin, _oracle, client) = setup();
+    let custodian = setup_custodian_with_asset_type(&env, &client, &admin);
+    let now = env.ledger().timestamp();
+
+    let id = submit_expiring_attestation(&env, &client, &admin, &custodian, 3600);
+    let (page, _cursor) = client.get_expiring_attestations(&7200, &0, &10);
+    let entry = page.get(0).unwrap();
+
+    assert_eq!(entry.attestation_id, id);
+    assert_eq!(entry.expires_at, now + 3600);
+    assert_eq!(entry.seconds_remaining, 3600);
+    assert!(!entry.is_expired);
+}
+
+#[test]
+fn expiring_query_includes_expired_attestations() {
+    let (env, admin, _oracle, client) = setup();
+    let custodian = setup_custodian_with_asset_type(&env, &client, &admin);
+
+    let id = submit_expiring_attestation(&env, &client, &admin, &custodian, 3600);
+    env.ledger().set_timestamp(env.ledger().timestamp() + 7200);
+
+    let (page, _cursor) = client.get_expiring_attestations(&0, &0, &10);
+    let entry = page.get(0).unwrap();
+
+    assert_eq!(entry.attestation_id, id);
+    assert!(entry.is_expired);
+    assert_eq!(entry.seconds_remaining, 0);
+}
+
+#[test]
+fn expiring_query_skips_invalidated_attestations() {
+    let (env, admin, _oracle, client) = setup();
+    let custodian = setup_custodian_with_asset_type(&env, &client, &admin);
+
+    let id = submit_expiring_attestation(&env, &client, &admin, &custodian, 3600);
+    client.invalidate_attestation(&admin, &id);
+
+    let (page, _cursor) = client.get_expiring_attestations(&86400, &0, &10);
+    assert!(page.is_empty());
+    assert!(!client.is_attestation_expiring(&id, &86400));
+}
+
+#[test]
+fn expiring_query_paginates_with_cursor() {
+    let (env, admin, _oracle, client) = setup();
+    let custodian = setup_custodian_with_asset_type(&env, &client, &admin);
+
+    let first = submit_expiring_attestation(&env, &client, &admin, &custodian, 3600);
+    let second = submit_expiring_attestation(&env, &client, &admin, &custodian, 7200);
+    let third = submit_expiring_attestation(&env, &client, &admin, &custodian, 10800);
+
+    let (page, cursor) = client.get_expiring_attestations(&86400, &0, &2);
+    let mut ids = Vec::<u64>::new(&env);
+    for entry in page.iter() {
+        ids.push_back(entry.attestation_id);
+    }
+    assert_eq!(ids, Vec::from_array(&env, [first, second]));
+    assert_eq!(cursor, Some(second));
+
+    let (page, cursor) = client.get_expiring_attestations(&86400, &second, &2);
+    let mut ids = Vec::<u64>::new(&env);
+    for entry in page.iter() {
+        ids.push_back(entry.attestation_id);
+    }
+    assert_eq!(ids, Vec::from_array(&env, [third]));
+    assert_eq!(cursor, None);
+}
+
+#[test]
+fn expiring_query_cursor_past_end_returns_empty_page() {
+    let (env, admin, _oracle, client) = setup();
+    let custodian = setup_custodian_with_asset_type(&env, &client, &admin);
+    let id = submit_expiring_attestation(&env, &client, &admin, &custodian, 3600);
+
+    let (page, cursor) = client.get_expiring_attestations(&86400, &id, &10);
+    assert!(page.is_empty());
+    assert_eq!(cursor, None);
+}
+
+#[test]
+fn expiring_query_cursor_advances_past_non_matching_attestations() {
+    let (env, admin, _oracle, client) = setup();
+    let custodian = setup_custodian_with_asset_type(&env, &client, &admin);
+
+    let _far = submit_expiring_attestation(&env, &client, &admin, &custodian, 86400 * 300);
+    let _far_again = submit_expiring_attestation(&env, &client, &admin, &custodian, 86400 * 300);
+    let soon = submit_expiring_attestation(&env, &client, &admin, &custodian, 600);
+
+    let (page, cursor) = client.get_expiring_attestations(&3600, &0, &10);
+    let mut ids = Vec::<u64>::new(&env);
+    for entry in page.iter() {
+        ids.push_back(entry.attestation_id);
+    }
+
+    assert_eq!(ids, Vec::from_array(&env, [soon]));
+    assert_eq!(cursor, None);
+}
