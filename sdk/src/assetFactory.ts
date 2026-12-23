@@ -1,5 +1,4 @@
 import {
-  Server,
   TransactionBuilder,
   Asset,
   Keypair,
@@ -10,7 +9,7 @@ import {
   Address,
   nativeToScVal,
   scValToNative
-} from '@stellar/stellar-sdk';
+} from 'stellar-sdk';
 
 import { RWASDKError, InvalidParametersError, TransactionError, NetworkError } from './errors';
 import { ErrorCode } from './types';
@@ -130,7 +129,7 @@ export interface DeploymentCost {
  * ```
  */
 export class AssetFactory {
-  private server: Server;
+  private server: any;
   private contract: Contract;
   private networkPassphrase: string;
   private logger: Logger;
@@ -153,7 +152,7 @@ export class AssetFactory {
     validateServerUrl(serverUrl, 'serverUrl');
     validateContractId(contractId, 'contractId');
     validateNonEmptyString(networkPassphrase, 'networkPassphrase');
-    this.server = new Server(serverUrl);
+    this.server = new SorobanRpc.Server(serverUrl);
     this.contract = new Contract(contractId);
     this.networkPassphrase = networkPassphrase;
     this.requestTimeoutMs = requestTimeoutMs;
@@ -475,7 +474,7 @@ export class AssetFactory {
 
       const registry = scValToNative(result.val);
       if (!registry || typeof registry !== 'object') return [];
-      return Object.values(registry).map((asset: Record<string, any>) => ({
+      return Object.values(registry).map((asset: any) => ({
         symbol: asset.symbol,
         name: asset.name,
         assetClass: asset.asset_class,

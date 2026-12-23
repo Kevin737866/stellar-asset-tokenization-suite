@@ -1,5 +1,5 @@
 import { CustodyClient, CustodyAttestation, CustodianRegistry, DisputeRecord } from './custody';
-import { Server, Keypair } from '@stellar/stellar-base';
+import { Keypair } from '@stellar/stellar-base';
 import axios from 'axios';
 import { REPUTATION_SCORE_LOW_THRESHOLD, YEAR_IN_MILLISECONDS, MONTH_IN_MILLISECONDS, DAY_IN_MILLISECONDS, MILLISECONDS_PER_MINUTE } from './constants';
 import { createLogger, Logger } from './logger';
@@ -74,7 +74,7 @@ export class CustodyMonitoring {
     private custodyClient: CustodyClient;
     private config: MonitoringConfig;
     private monitoringInterval?: NodeJS.Timeout;
-    private server: Server;
+    private server: any;
     private logger: Logger;
 
     constructor(
@@ -86,7 +86,7 @@ export class CustodyMonitoring {
         validatePositiveInteger(config.monitoringFrequency, 'monitoringFrequency');
         this.custodyClient = custodyClient;
         this.config = config;
-        this.server = new Server(serverUrl);
+        this.server = new (require('stellar-sdk').Horizon.Server)(serverUrl);
         this.logger = createLogger('CustodyMonitoring');
     }
 

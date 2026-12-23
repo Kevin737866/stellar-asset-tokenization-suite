@@ -1,9 +1,9 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { StellarRWASDK } from '../../sdk/src';
-import { Address } from '../../sdk/src';
-import { KYCStatus, VerificationLevel, TransferLimits } from '../../sdk/src/types';
+import { StellarRWASDK } from '@/lib/sdk';
+import { Address } from '@/lib/sdk';
+import { KYCStatus, VerificationLevel, TransferLimits } from '@/lib/types';
 import { useToast, useErrorTranslator } from './Toast';
 
 interface ComplianceDashboardProps {

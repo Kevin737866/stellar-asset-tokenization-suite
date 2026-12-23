@@ -1,5 +1,7 @@
 import { 
-  Server, 
+  SorobanRpc,
+  Contract,
+  ScInt,
   Address, 
   xdr, 
   TransactionBuilder, 
@@ -8,6 +10,7 @@ import {
   nativeToScVal 
 } from 'stellar-sdk';
 import { RWASDKConfig, TransactionOptions, Order, Trade, OrderBook } from './types';
+import { InvalidParametersError } from './errors';
 import { formatAmount, parseAmount } from './index';
 import { DEFAULT_PAGINATION_LIMIT } from './constants';
 import { createLogger, Logger } from './logger';
@@ -16,15 +19,15 @@ import { validateAddress, validateAmount, validateNonEmptyString, validatePositi
 export class SecondaryMarketClient {
   private config: RWASDKConfig;
   private contractId: string;
-  private server: Server;
+  private server: any;
   private logger: Logger;
 
   constructor(config: RWASDKConfig) {
     validateServerUrl(config.stellar.serverUrl, 'config.stellar.serverUrl');
     validateAddress(config.contracts.secondaryMarket, 'config.contracts.secondaryMarket');
     this.config = config;
-    this.contractId = config.contracts.secondaryMarket;
-    this.server = new Server(config.stellar.serverUrl);
+    this.contractId = String(config.contracts.secondaryMarket);
+    this.server = new SorobanRpc.Server(config.stellar.serverUrl);
     this.logger = createLogger('SecondaryMarketClient');
   }
 
@@ -133,5 +136,20 @@ export class SecondaryMarketClient {
   async getPortfolioValue(user: string): Promise<string> {
     validateAddress(user, 'user');
     return "0";
+  }
+
+  private extractScValString(result: any): string {
+    if (result?.result?.retval != null) {
+      try {
+        return String(scValToNative(result.result.retval));
+      } catch {
+        return String(result.result.retval);
+      }
+    }
+    return '0';
+  }
+
+  private handleError(error: unknown): Error {
+    return error instanceof Error ? error : new Error(String(error));
   }
 }
