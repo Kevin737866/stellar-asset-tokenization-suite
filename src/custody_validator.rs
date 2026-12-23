@@ -1797,7 +1797,7 @@ impl CustodyValidator {
             });
 
         // Fail closed if no configured oracles are currently active.
-        if Self::count_active_oracles(&env) == 0 {
+        if Self::list_active_oracles(env.clone()).is_empty() {
             return false;
         }
 
