@@ -196,6 +196,7 @@ export class HorizonError extends RWASDKError {
 export const ERROR_DESCRIPTIONS: Record<ErrorCode, string> = {
   [ErrorCode.NETWORK_ERROR]: 'A network connectivity error occurred',
   [ErrorCode.TIMEOUT]: 'The request timed out',
+  [ErrorCode.REQUEST_ABORTED]: 'The request was aborted',
   [ErrorCode.TRANSACTION_FAILED]: 'The blockchain transaction failed',
   [ErrorCode.CONTRACT_ERROR]: 'A smart contract error occurred',
   [ErrorCode.INSUFFICIENT_BALANCE]: 'The account has insufficient balance',
@@ -332,6 +333,7 @@ export const ERROR_DESCRIPTIONS: Record<ErrorCode, string> = {
 export const SUGGESTED_ACTIONS: Record<ErrorCode, string> = {
   [ErrorCode.NETWORK_ERROR]: 'Check your internet connection and try again.',
   [ErrorCode.TIMEOUT]: 'The request took too long. Try again or reduce the request size.',
+  [ErrorCode.REQUEST_ABORTED]: 'The request was aborted by the caller. Start it again if it is still needed.',
   [ErrorCode.TRANSACTION_FAILED]: 'Verify the transaction details and try again.',
   [ErrorCode.CONTRACT_ERROR]: 'Contact support if this persists.',
   [ErrorCode.INSUFFICIENT_BALANCE]: 'Check your account balance and fund it if needed.',

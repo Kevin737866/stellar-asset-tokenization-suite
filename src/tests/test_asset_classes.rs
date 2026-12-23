@@ -7,7 +7,7 @@ use soroban_sdk::{
 
 use crate::asset_class_handlers::AssetClassHandlers;
 use crate::asset_factory::{AssetClass, AssetConfig, ComplianceRules};
-use crate::commodity::{self, AgriculturalConfig};
+use crate::commodity::{self, AgriculturalConfig, CommodityConfig};
 use crate::intellectual_property::{self, IPConfig};
 use crate::real_estate::{self, RealEstateConfig};
 
@@ -44,6 +44,8 @@ fn real_estate_config(env: &Env, appraisal_value: i128) -> RealEstateConfig {
         property_management_voting: true,
         insurance_status: true,
         appraisal_value,
+        occupancy_status: Symbol::new(env, "occupied"),
+        valuation_date: 1_000,
         legal_document_hash: legal_hash(env),
     }
 }
@@ -69,6 +71,7 @@ fn ip_config(env: &Env, ip_type: &str, expiry_date: u64) -> IPConfig {
 #[should_panic]
 fn real_estate_appraisal_below_minimum_rejected() {
     let env = Env::default();
+    env.ledger().set_timestamp(10_000);
     real_estate::create_real_estate_config(
         env.clone(),
         base_config(&env),
@@ -80,6 +83,7 @@ fn real_estate_appraisal_below_minimum_rejected() {
 #[should_panic]
 fn real_estate_appraisal_above_maximum_rejected() {
     let env = Env::default();
+    env.ledger().set_timestamp(10_000);
     real_estate::create_real_estate_config(
         env.clone(),
         base_config(&env),
@@ -90,6 +94,7 @@ fn real_estate_appraisal_above_maximum_rejected() {
 #[test]
 fn real_estate_appraisal_within_bounds_accepted() {
     let env = Env::default();
+    env.ledger().set_timestamp(10_000);
 
     for value in [10_000i128, 250_000, 10_000_000_000] {
         let config = real_estate::create_real_estate_config(
@@ -321,4 +326,131 @@ fn intellectual_property_defaults_match_spec() {
         AssetClass::IntellectualProperty,
     )
     .is_none());
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Issue #378: real-estate occupancy and valuation date validation
+// ═══════════════════════════════════════════════════════════════════════════════
+
+fn real_estate_env() -> Env {
+    let env = Env::default();
+    env.ledger().set_timestamp(10_000);
+    env
+}
+
+#[test]
+fn real_estate_records_occupancy_and_valuation_date() {
+    let env = real_estate_env();
+    let config = real_estate::create_real_estate_config(
+        env.clone(),
+        base_config(&env),
+        real_estate_config(&env, 250_000),
+    );
+
+    assert_eq!(
+        config
+            .metadata
+            .get(Symbol::new(&env, "occupancy_status"))
+            .unwrap(),
+        soroban_sdk::String::from_str(&env, "occupied")
+    );
+    assert_eq!(
+        config
+            .metadata
+            .get(Symbol::new(&env, "valuation_date"))
+            .unwrap(),
+        soroban_sdk::String::from_str(&env, "1000")
+    );
+}
+
+#[test]
+fn real_estate_accepts_all_valid_occupancy_statuses() {
+    let env = real_estate_env();
+    for status in ["occupied", "vacant", "under_construction"] {
+        let mut config = real_estate_config(&env, 250_000);
+        config.occupancy_status = Symbol::new(&env, status);
+        real_estate::create_real_estate_config(env.clone(), base_config(&env), config);
+    }
+}
+
+#[test]
+#[should_panic]
+fn real_estate_rejects_invalid_occupancy_status() {
+    let env = real_estate_env();
+    let mut config = real_estate_config(&env, 250_000);
+    config.occupancy_status = Symbol::new(&env, "abandoned");
+    real_estate::create_real_estate_config(env.clone(), base_config(&env), config);
+}
+
+#[test]
+#[should_panic]
+fn real_estate_rejects_zero_valuation_date() {
+    let env = real_estate_env();
+    let mut config = real_estate_config(&env, 250_000);
+    config.valuation_date = 0;
+    real_estate::create_real_estate_config(env.clone(), base_config(&env), config);
+}
+
+#[test]
+#[should_panic]
+fn real_estate_rejects_future_valuation_date() {
+    let env = real_estate_env();
+    let mut config = real_estate_config(&env, 250_000);
+    config.valuation_date = 10_001;
+    real_estate::create_real_estate_config(env.clone(), base_config(&env), config);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Issue #379: commodity lot identifiers and provenance references
+// ═══════════════════════════════════════════════════════════════════════════════
+
+fn commodity_config(env: &Env) -> CommodityConfig {
+    CommodityConfig {
+        commodity_type: Symbol::new(env, "GOLD"),
+        vault_location: Symbol::new(env, "NYC"),
+        custody_vault: Address::generate(env),
+        purity_grade: Symbol::new(env, "999"),
+        physical_redemption_window: 86_400,
+        quality_attestation: Address::generate(env),
+        lot_id: Symbol::new(env, "LOT001"),
+        provenance_reference: BytesN::from_array(env, &[9u8; 32]),
+        legal_document_hash: legal_hash(env),
+    }
+}
+
+#[test]
+fn commodity_records_lot_id_and_provenance_reference() {
+    let env = Env::default();
+    let config =
+        commodity::create_commodity_config(env.clone(), base_config(&env), commodity_config(&env));
+
+    assert_eq!(
+        config.metadata.get(Symbol::new(&env, "lot_id")).unwrap(),
+        soroban_sdk::String::from_str(&env, "LOT001")
+    );
+    assert_eq!(
+        config
+            .metadata
+            .get(Symbol::new(&env, "provenance_reference"))
+            .unwrap(),
+        soroban_sdk::String::from_str(&env, &format!("{:?}", BytesN::from_array(&env, &[9u8; 32])))
+    );
+}
+
+#[test]
+#[should_panic]
+fn commodity_rejects_empty_lot_id() {
+    let env = Env::default();
+    let mut config = commodity_config(&env);
+    config.lot_id = Symbol::new(&env, "");
+    commodity::create_commodity_config(env.clone(), base_config(&env), config);
+}
+
+#[test]
+#[should_panic]
+fn commodity_rejects_zero_provenance_reference() {
+    let env = Env::default();
+    let mut config = commodity_config(&env);
+    config.provenance_reference = BytesN::from_array(&env, &[0u8; 32]);
+    commodity::create_commodity_config(env.clone(), base_config(&env), config);
 }

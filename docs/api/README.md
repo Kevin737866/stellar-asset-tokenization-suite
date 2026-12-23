@@ -18,5 +18,6 @@ This directory contains contract and SDK API reference documentation for the Ste
 - [SDK: DividendClient](./sdk-dividend-client.md)
 - [SDK: MarketClient](./sdk-market-client.md)
 - [SDK: CustodyClient](./sdk-custody-client.md)
+- [SDK: Read-only request options](./sdk-request-options.md)
 
 

@@ -237,6 +237,12 @@ export interface RWASDKConfig {
   };
   defaultFeeRate?: number;
   defaultTimeout?: number;
+  /**
+   * Default timeout, in milliseconds, applied to read-only SDK requests that
+   * do not pass their own `timeoutMs`. Shared by all clients (Issue #391).
+   * Defaults to {@link DEFAULT_REQUEST_TIMEOUT_MS} when omitted.
+   */
+  requestTimeoutMs?: number;
 }
 
 // Transaction Types
@@ -552,6 +558,7 @@ export enum ErrorCode {
   // Network & connectivity
   NETWORK_ERROR = 'NETWORK_ERROR',
   TIMEOUT = 'TIMEOUT',
+  REQUEST_ABORTED = 'REQUEST_ABORTED',
 
   // Transaction errors
   TRANSACTION_FAILED = 'TRANSACTION_FAILED',
