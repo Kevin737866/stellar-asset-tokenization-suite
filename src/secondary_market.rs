@@ -55,6 +55,8 @@ pub enum MarketError {
     MarketSuspended = 23,
     MarketDelisted = 24,
     InvalidMarketStatus = 25,
+    // Issue #351: fill-or-kill orders.
+    FillOrKillNotFillable = 26,
 }
 
 /// Issue #356: lifecycle status of a listed market.
@@ -682,6 +684,15 @@ impl SecondaryMarket {
     ) {
         let order_id = order.id;
 
+        // Issue #349: self-trades are rejected at the single fill chokepoint.
+        // The matching paths already skip a taker's own resting orders; this
+        // guard makes the rule explicit and covers every entry point (limit,
+        // market, IOC, FOK and TWAP). A panic also rolls back any earlier
+        // fills in the same multi-fill call.
+        if *taker == order.maker {
+            panic_with_error!(env, MarketError::SelfTrade);
+        }
+
         // Issue #147: a trade far from the VWAP trips the breaker for the
         // cooldown window (the trade itself still settles).
         Self::trip_circuit_breaker_if_deviating(env, &order.token_address, order.price);
@@ -1101,7 +1112,10 @@ impl SecondaryMarket {
 
         if remaining > 0 {
             env.events().publish(
-                (Symbol::new(&env, "ioc_order_cancelled"), token_address.clone()),
+                (
+                    Symbol::new(&env, "ioc_order_cancelled"),
+                    token_address.clone(),
+                ),
                 (
                     taker.clone(),
                     side.clone(),
@@ -1111,6 +1125,149 @@ impl SecondaryMarket {
                 ),
             );
         }
+
+        filled_total
+    }
+
+    /// Issue #351: fill-or-kill limit order. The order must execute completely
+    /// at `price` or better in this transaction, otherwise the whole call
+    /// panics with `FillOrKillNotFillable` and no balances or book state change.
+    /// It never rests on the book and never escrows funds. Returns the filled
+    /// amount, which equals `amount` when the call succeeds.
+    pub fn place_fill_or_kill_order(
+        env: Env,
+        taker: Address,
+        token_address: Address,
+        side: Symbol,
+        price: i128,
+        amount: i128,
+    ) -> i128 {
+        taker.require_auth();
+
+        Self::check_version(&env);
+
+        let config: MarketConfig = env
+            .storage()
+            .instance()
+            .get(&DataKey::Config)
+            .unwrap_or_else(|| panic_with_error!(&env, MarketError::MarketNotInitialized));
+        if config.is_paused {
+            panic_with_error!(&env, MarketError::TradingPaused);
+        }
+        Self::require_market_tradable(&env, &token_address);
+
+        Self::check_trading_halt(&env, &config, &token_address);
+        Self::check_compliance(&env, &config, &taker, &token_address);
+
+        let is_buy = side == Symbol::new(&env, "buy");
+        let is_sell = side == Symbol::new(&env, "sell");
+        if !is_buy && !is_sell {
+            panic_with_error!(&env, MarketError::InvalidOrder);
+        }
+        if amount < config.min_order_size {
+            panic_with_error!(&env, MarketError::MinOrderSizeNotMet);
+        }
+        if price <= 0 {
+            panic_with_error!(&env, MarketError::InvalidOrder);
+        }
+
+        Self::validate_order_price(&env, &config, &token_address, price);
+        Self::enforce_circuit_breaker(&env, &token_address, None);
+
+        Self::auto_prune_expired_orders(&env);
+
+        let resting_is_bid = is_sell;
+
+        // Walk the opposing book in price-time priority and sum the liquidity
+        // that is executable at the limit price. Own orders are excluded, just
+        // like the matching paths, so the pre-check matches what can settle.
+        let mut available_total: i128 = 0;
+        let resting_orders = Self::sorted_opposing_orders(&env, &token_address, resting_is_bid);
+        for order in resting_orders.iter() {
+            if order.maker == taker {
+                continue;
+            }
+            let within_limit = if is_buy {
+                order.price <= price
+            } else {
+                order.price >= price
+            };
+            if !within_limit {
+                continue;
+            }
+            available_total += order.amount - order.filled_amount;
+            if available_total >= amount {
+                break;
+            }
+        }
+
+        // All-or-nothing: fail before any balance moves so a rejected order
+        // leaves no partial fills and no escrow behind.
+        if available_total < amount {
+            env.events().publish(
+                (
+                    Symbol::new(&env, "fok_order_rejected"),
+                    token_address.clone(),
+                ),
+                (
+                    taker.clone(),
+                    side.clone(),
+                    price,
+                    amount,
+                    available_total,
+                    env.ledger().timestamp(),
+                ),
+            );
+            panic_with_error!(&env, MarketError::FillOrKillNotFillable);
+        }
+
+        let mut remaining = amount;
+        let mut filled_total: i128 = 0;
+
+        while remaining > 0 {
+            let mut order =
+                match Self::best_opposing_order(&env, &token_address, resting_is_bid, &taker) {
+                    Some(order) => order,
+                    None => break,
+                };
+
+            let within_limit = if is_buy {
+                order.price <= price
+            } else {
+                order.price >= price
+            };
+            if !within_limit {
+                break;
+            }
+
+            let available = order.amount - order.filled_amount;
+            if available <= 0 {
+                break;
+            }
+            let fill = if available < remaining {
+                available
+            } else {
+                remaining
+            };
+
+            Self::settle_fill(&env, &taker, &mut order, fill, &config);
+
+            env.events().publish(
+                (Symbol::new(&env, "fok_order_filled"), token_address.clone()),
+                (order.id, fill, order.price, env.ledger().timestamp()),
+            );
+
+            remaining -= fill;
+            filled_total += fill;
+        }
+
+        // Defensive: the pre-check guarantees a full fill, so a shortfall here
+        // means the book changed mid-call. Panicking rolls every fill back.
+        if remaining > 0 {
+            panic_with_error!(&env, MarketError::FillOrKillNotFillable);
+        }
+
+        Self::evaluate_conditional_orders(env.clone(), token_address.clone());
 
         filled_total
     }
@@ -1326,9 +1483,14 @@ impl SecondaryMarket {
         let mut slices_left = num_slices;
 
         while slices_left > 0 && remaining > 0 {
-            let this_slice = if slice_size < remaining { slice_size } else { remaining };
+            let this_slice = if slice_size < remaining {
+                slice_size
+            } else {
+                remaining
+            };
 
-            let best = match Self::best_opposing_order(&env, &token_address, resting_is_bid, &taker) {
+            let best = match Self::best_opposing_order(&env, &token_address, resting_is_bid, &taker)
+            {
                 Some(order) => order,
                 None => break,
             };
@@ -1347,7 +1509,11 @@ impl SecondaryMarket {
                 break;
             }
 
-            let fill = if available < this_slice { available } else { this_slice };
+            let fill = if available < this_slice {
+                available
+            } else {
+                this_slice
+            };
 
             Self::settle_fill(&env, &taker, &mut best.clone(), fill, &config);
 
@@ -2023,16 +2189,34 @@ impl SecondaryMarket {
                 .persistent()
                 .get(&key)
                 .unwrap_or(Vec::new(env));
+            // Issue #348: equal-price resting orders are matched by arrival
+            // time (oldest first), with the order id as a deterministic
+            // tie-break when two orders share a ledger timestamp. The best
+            // price level always wins before time is considered.
+            let mut best: Option<(u64, u64)> = None; // (created_at, id)
             for id in ids.iter() {
                 if let Some(order) = env
                     .storage()
                     .temporary()
                     .get::<DataKey, Order>(&DataKey::Order(id))
                 {
-                    if order.is_active && order.expires_at > now {
-                        return Some(id);
+                    if !order.is_active || order.expires_at <= now {
+                        continue;
+                    }
+                    let candidate = (order.created_at, id);
+                    let better = match &best {
+                        None => true,
+                        Some(current) => {
+                            candidate.0 < current.0 || (candidate.0 == current.0 && id < current.1)
+                        }
+                    };
+                    if better {
+                        best = Some(candidate);
                     }
                 }
+            }
+            if let Some((_, id)) = best {
+                return Some(id);
             }
         }
         None
@@ -2075,20 +2259,18 @@ impl SecondaryMarket {
         }
 
         let book = Self::get_order_book(env.clone(), token.clone());
-        let levels = if is_bid {
-            book.bids
-        } else {
-            book.asks
-        };
+        let levels = if is_bid { book.bids } else { book.asks };
 
         let best_price = match levels.get(0) {
             Some(l) => l.price,
-            None => return OrderBookDepth {
-                best_price: 0,
-                total_amount: 0,
-                order_count: 0,
-                levels: Vec::new(&env),
-            },
+            None => {
+                return OrderBookDepth {
+                    best_price: 0,
+                    total_amount: 0,
+                    order_count: 0,
+                    levels: Vec::new(&env),
+                }
+            }
         };
 
         let mut included = Vec::<OrderBookLevel>::new(&env);
@@ -2098,13 +2280,13 @@ impl SecondaryMarket {
         for level in levels.iter() {
             let in_range = if is_bid {
                 // Bids: include prices >= best_price * (1 - range_bps / 10000)
-                let min_price = best_price
-                    .saturating_sub((best_price * price_range_bps as i128) / 10000i128);
+                let min_price =
+                    best_price.saturating_sub((best_price * price_range_bps as i128) / 10000i128);
                 level.price >= min_price
             } else {
                 // Asks: include prices <= best_price * (1 + range_bps / 10000)
-                let max_price = best_price
-                    .saturating_add((best_price * price_range_bps as i128) / 10000i128);
+                let max_price =
+                    best_price.saturating_add((best_price * price_range_bps as i128) / 10000i128);
                 level.price <= max_price
             };
             if in_range {
