@@ -181,7 +181,7 @@ export class DividendClient {
     }
   }
 
-  async getDistribution(distributionId: number): Promise<DividendDistribution> {
+  async getDistribution(distributionId: number, options: RequestOptions = {}): Promise<DividendDistribution> {
     validatePositiveInteger(distributionId, 'distributionId');
     try {
       const result = await this.contract.call('get_distribution', nativeToScVal(distributionId, { type: 'i128' }));
@@ -203,7 +203,7 @@ export class DividendClient {
     }
   }
 
-  async getClaimInfo(distributionId: number, claimer: Address): Promise<ClaimInfo | null> {
+  async getClaimInfo(distributionId: number, claimer: Address, options: RequestOptions = {}): Promise<ClaimInfo | null> {
     validatePositiveInteger(distributionId, 'distributionId');
     validateAddress(claimer.toString(), 'claimer');
     try {

@@ -31,6 +31,7 @@ import {
 import { DEFAULT_FEE_RATE, DEFAULT_TIMEOUT_SECONDS, DEFAULT_PAGINATION_LIMIT, DEFAULT_ORDER_EXPIRY_HOURS, DEFAULT_PRICE_HISTORY_LIMIT, DEFAULT_MARKET_DEPTH } from './constants';
 import { createLogger, Logger } from './logger';
 import { validateAddress, validateAmount, validateNonEmptyString, validatePositiveInteger, validateServerUrl, validateRange } from './validation';
+import { RequestOptions, withRequestOptions } from './request';
 
 export class MarketClient {
   private server: InstanceType<typeof SorobanRpc.Server>;
@@ -222,7 +223,7 @@ export class MarketClient {
     }
   }
 
-  async getOrder(orderId: number): Promise<Order> {
+  async getOrder(orderId: number, options: RequestOptions = {}): Promise<Order> {
     validatePositiveInteger(orderId, 'orderId');
     try {
       const result = await this.contract.call('get_order', nativeToScVal(orderId, { type: 'i128' }));
@@ -246,7 +247,8 @@ export class MarketClient {
 
   async getRecentTrades(
     tokenAddress: Address,
-    limit: number = DEFAULT_PAGINATION_LIMIT
+    limit: number = DEFAULT_PAGINATION_LIMIT,
+    options: RequestOptions = {}
   ): Promise<Trade[]> {
     validateAddress(tokenAddress.toString(), 'tokenAddress');
     validatePositiveInteger(limit, 'limit');

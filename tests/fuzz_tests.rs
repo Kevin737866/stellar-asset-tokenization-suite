@@ -310,6 +310,7 @@ proptest! {
         voting in proptest::bool::ANY,
     ) {
         let env = Env::default();
+        env.ledger().set_timestamp(10_000);
         let base_config = create_base_asset_config(&env);
 
         let valid_config = RealEstateConfig {
@@ -319,6 +320,8 @@ proptest! {
             property_management_voting: voting,
             insurance_status: insurance,
             appraisal_value,
+            occupancy_status: Symbol::new(&env, "occupied"),
+            valuation_date: 1_000,
             legal_document_hash: legal_hash(&env),
         };
 
@@ -367,6 +370,8 @@ proptest! {
             purity_grade,
             physical_redemption_window: redemption_window,
             quality_attestation: Address::generate(&env),
+            lot_id: Symbol::new(&env, "LOT001"),
+            provenance_reference: BytesN::from_array(&env, &[9u8; 32]),
             legal_document_hash: legal_hash(&env),
         };
 
@@ -606,6 +611,7 @@ proptest! {
         amount in 10_000i128..=10_000_000_000i128,
     ) {
         let env = Env::default();
+        env.ledger().set_timestamp(10_000);
         let base_config = create_base_asset_config(&env);
 
         // Test RealEstate with boundary appraisal
@@ -616,6 +622,8 @@ proptest! {
             property_management_voting: false,
             insurance_status: false,
             appraisal_value: amount,
+            occupancy_status: Symbol::new(&env, "occupied"),
+            valuation_date: 1_000,
             legal_document_hash: legal_hash(&env),
         };
 
@@ -639,6 +647,8 @@ proptest! {
             purity_grade: Symbol::new(&env, "999"), // valid purity
             physical_redemption_window: u64::MAX,    // boundary max
             quality_attestation: Address::generate(&env),
+            lot_id: Symbol::new(&env, "LOT001"),
+            provenance_reference: BytesN::from_array(&env, &[9u8; 32]),
             legal_document_hash: legal_hash(&env),
         };
 
