@@ -1,14 +1,14 @@
 #![cfg(test)]
 
 use soroban_sdk::{
-    testutils::{Address as _, Ledger as _},
-    Address, BytesN, Env, Map, Symbol, Vec,
+    testutils::{Address as _, Events as _, Ledger as _},
+    Address, BytesN, Env, Map, Symbol, TryIntoVal as _, Vec,
 };
 
 use crate::custody_validator::{
-    Coordinates, CustodyAttestation, CustodyValidator, CustodyValidatorClient,
-    InsuranceIntegration, PerformanceWeights, SatelliteProof, MAX_ITERATIONS,
-    MAX_SATELLITE_IMAGE_AGE,
+    AssetRegistration, Coordinates, CustodyAttestation, CustodyProof, CustodyValidator,
+    CustodyValidatorClient, InsuranceIntegration, PerformanceWeights, SatelliteProof,
+    MAX_ITERATIONS, MAX_SATELLITE_IMAGE_AGE,
 };
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -760,4 +760,144 @@ fn satellite_coordinate_mismatch_rejected() {
     };
     let proof = satellite_proof(&env, &provider, elsewhere, env.ledger().timestamp());
     client.submit_satellite_proof(&custodian, &asset, &proof);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Issue #364: events for custody proof acceptance and rejection
+// ═══════════════════════════════════════════════════════════════════════════════
+
+fn assert_event_published(env: &Env, name: &str) {
+    for event in env.events().all().iter() {
+        let topics = event.1;
+        if let Some(topic) = topics.get(0) {
+            let symbol: Option<Symbol> = topic.try_into_val(env).ok();
+            if symbol == Some(Symbol::new(env, name)) {
+                return;
+            }
+        }
+    }
+    panic!("expected event `{name}` to be published");
+}
+
+fn seed_registered_asset(
+    env: &Env,
+    client: &CustodyValidatorClient<'static>,
+    asset: &Address,
+) {
+    let registration = AssetRegistration {
+        asset_address: asset.clone(),
+        asset_type: Symbol::new(env, "real_estate"),
+        legal_identifier: Symbol::new(env, "LEGAL_001"),
+        jurisdiction: Symbol::new(env, "US"),
+        custody_requirements: Vec::new(env),
+        verification_frequency: 86400,
+        required_oracles: 1,
+        last_verified: env.ledger().timestamp(),
+        is_active: true,
+    };
+    env.as_contract(&client.address, || {
+        let key = Symbol::new(env, "registered_assets");
+        let mut assets: Map<Address, AssetRegistration> = env
+            .storage()
+            .instance()
+            .get(&key)
+            .unwrap_or(Map::new(env));
+        assets.set(asset.clone(), registration);
+        env.storage().instance().set(&key, &assets);
+    });
+}
+
+fn make_proof(env: &Env, asset: &Address, provider: &Address) -> CustodyProof {
+    let now = env.ledger().timestamp();
+    CustodyProof {
+        proof_id: 1,
+        asset_address: asset.clone(),
+        asset_type: Symbol::new(env, "real_estate"),
+        custody_provider: provider.clone(),
+        verification_timestamp: now,
+        expiry_timestamp: now + 86400,
+        asset_value: 1_000_000i128,
+        asset_location: Symbol::new(env, "Vault"),
+        legal_title: Symbol::new(env, "Title"),
+        insurance_coverage: 1_000_000i128,
+        audit_report_hash: BytesN::from_array(env, &[3u8; 32]),
+        oracle_signatures: Vec::from_array(env, [BytesN::from_array(env, &[4u8; 64])]),
+        metadata: Map::new(env),
+        is_valid: false,
+    }
+}
+
+#[test]
+fn valid_custody_proof_is_accepted_and_emits_event() {
+    let (env, _admin, oracle, client) = setup();
+    let asset = Address::generate(&env);
+    seed_registered_asset(&env, &client, &asset);
+
+    let proof = make_proof(&env, &asset, &oracle);
+    assert!(client.validate_proof(&proof));
+    assert_event_published(&env, "custody_proof_accepted");
+}
+
+#[test]
+fn unregistered_asset_proof_is_rejected_and_emits_event() {
+    let (env, _admin, oracle, client) = setup();
+    let asset = Address::generate(&env);
+
+    let proof = make_proof(&env, &asset, &oracle);
+    assert!(!client.validate_proof(&proof));
+    assert_event_published(&env, "custody_proof_rejected");
+}
+
+#[test]
+fn stale_custody_proof_is_rejected_and_emits_event() {
+    let (env, _admin, oracle, client) = setup();
+    // Move past the proof age window so a 31-day-old proof is genuinely old.
+    env.ledger().set_timestamp(86400 * 40);
+    let asset = Address::generate(&env);
+    seed_registered_asset(&env, &client, &asset);
+
+    let mut proof = make_proof(&env, &asset, &oracle);
+    // Older than the configured 30-day maximum proof age.
+    proof.verification_timestamp = env.ledger().timestamp() - 86400 * 31;
+
+    assert!(!client.validate_proof(&proof));
+    assert_event_published(&env, "custody_proof_rejected");
+}
+
+#[test]
+fn future_dated_custody_proof_is_rejected() {
+    let (env, _admin, oracle, client) = setup();
+    let asset = Address::generate(&env);
+    seed_registered_asset(&env, &client, &asset);
+
+    let mut proof = make_proof(&env, &asset, &oracle);
+    proof.verification_timestamp = env.ledger().timestamp() + 1;
+
+    assert!(!client.validate_proof(&proof));
+    assert_event_published(&env, "custody_proof_rejected");
+}
+
+#[test]
+fn inactive_oracle_proof_is_rejected() {
+    let (env, admin, oracle, client) = setup();
+    let asset = Address::generate(&env);
+    seed_registered_asset(&env, &client, &asset);
+    client.update_oracle_status(&admin, &oracle, &false);
+
+    let proof = make_proof(&env, &asset, &oracle);
+    assert!(!client.validate_proof(&proof));
+    assert_event_published(&env, "custody_proof_rejected");
+}
+
+#[test]
+fn proof_with_insufficient_insurance_is_rejected() {
+    let (env, _admin, oracle, client) = setup();
+    let asset = Address::generate(&env);
+    seed_registered_asset(&env, &client, &asset);
+
+    let mut proof = make_proof(&env, &asset, &oracle);
+    proof.insurance_coverage = 0;
+
+    assert!(!client.validate_proof(&proof));
+    assert_event_published(&env, "custody_proof_rejected");
 }

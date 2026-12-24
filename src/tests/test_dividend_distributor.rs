@@ -9,8 +9,9 @@ use soroban_sdk::{
 use crate::{
     compliance_registry::{ComplianceRegistry, ComplianceRegistryClient},
     dividend_distributor::{
-        BoostConfig, DividendConfig, DividendDistributor, DividendDistributorClient, DividendError,
-        DEFAULT_MIN_CLAIM_WINDOW, BOOST_TIER_30D, BOOST_TIER_365D,
+        BoostConfig, DistributionCategory, DividendConfig, DividendDistributor,
+        DividendDistributorClient, DividendError, BOOST_TIER_30D, BOOST_TIER_365D,
+        DEFAULT_MIN_CLAIM_WINDOW,
     },
     rwa_token::{RWAToken, RWATokenClient},
 };
@@ -125,8 +126,8 @@ fn create_distribution_returns_id_one() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
     assert_eq!(id, 1);
 }
@@ -141,8 +142,8 @@ fn create_distribution_increments_id() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
     let id2 = t.distributor.create_distribution(
         &t.admin,
@@ -150,8 +151,8 @@ fn create_distribution_increments_id() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
     assert_eq!(id2, id1 + 1);
 }
@@ -167,8 +168,8 @@ fn create_distribution_with_zero_amount_panics() {
         &t.currency_symbol,
         &0i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
 }
 
@@ -183,8 +184,8 @@ fn create_distribution_with_unsupported_currency_panics() {
         &Symbol::new(&t.env, "UNKNOWN"),
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
 }
 
@@ -200,8 +201,8 @@ fn create_distribution_by_non_admin_panics() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
 }
 
@@ -223,8 +224,8 @@ fn create_distribution_with_too_soon_deadline_returns_claim_deadline_too_soon() 
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
     match res {
         Err(Ok(e)) => assert_eq!(
@@ -247,8 +248,8 @@ fn create_distribution_with_too_soon_deadline_panics() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
 }
 
@@ -263,8 +264,8 @@ fn create_distribution_with_deadline_at_minimum_window_succeeds() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
     assert_eq!(id, 1);
     let dist = t.distributor.get_distribution(&id);
@@ -281,8 +282,8 @@ fn create_distribution_with_normal_deadline_succeeds() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
     assert_eq!(id, 1);
     let dist = t.distributor.get_distribution(&id);
@@ -304,6 +305,7 @@ fn min_claim_window_is_configurable_via_update_config() {
             fee_rate: 50,
             fee_recipient: t.admin.clone(),
             min_claim_window: 7200, // custom 2h window
+            allow_in_kind_distributions: false,
         },
     );
 
@@ -315,8 +317,8 @@ fn min_claim_window_is_configurable_via_update_config() {
         &t.currency_symbol,
         &1000i128,
         &short_deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
     match res {
         Err(Ok(e)) => assert_eq!(
@@ -335,8 +337,8 @@ fn min_claim_window_is_configurable_via_update_config() {
         &t.currency_symbol,
         &1000i128,
         &ok_deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
     assert_eq!(id, 1);
 }
@@ -353,8 +355,8 @@ fn get_distribution_returns_correct_data() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
     let dist = t.distributor.get_distribution(&id);
     assert_eq!(dist.distribution_id, id);
@@ -386,8 +388,8 @@ fn claim_dividend_transfers_net_amount_to_claimer() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
 
     let claimed = t.distributor.claim_dividend(&id, &claimer);
@@ -410,8 +412,8 @@ fn claim_dividend_twice_panics() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
 
     t.distributor.claim_dividend(&id, &claimer);
@@ -434,8 +436,8 @@ fn claim_dividend_after_deadline_panics() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
 
     // Advance past deadline
@@ -456,8 +458,8 @@ fn claim_dividend_with_zero_balance_panics() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
 
     t.distributor.claim_dividend(&id, &claimer);
@@ -478,8 +480,8 @@ fn calculate_available_dividend_returns_proportional_amount() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
 
     let available = t.distributor.calculate_available_dividend(&id, &claimer);
@@ -500,8 +502,8 @@ fn calculate_available_dividend_returns_zero_after_claim() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
 
     t.distributor.claim_dividend(&id, &claimer);
@@ -525,8 +527,8 @@ fn claim_on_deactivated_distribution_panics() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
 
     t.distributor.deactivate_distribution(&t.admin, &id);
@@ -548,6 +550,7 @@ fn update_config_changes_fee_rate() {
         fee_rate: 100, // changed from 50 to 100 bps
         fee_recipient: t.admin.clone(),
         min_claim_window: DEFAULT_MIN_CLAIM_WINDOW,
+        allow_in_kind_distributions: false,
     };
     t.distributor.update_config(&t.admin, &new_config);
     // Verify by creating a distribution and checking the claimed amount reflects new fee
@@ -560,8 +563,8 @@ fn update_config_changes_fee_rate() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
     let claimed = t.distributor.claim_dividend(&id, &claimer);
     // 100% of supply → 1000 total, minus 1% fee = 990
@@ -586,8 +589,8 @@ fn migrate_preserves_config_and_currencies() {
         &t.currency_symbol,
         &500i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
 
     // Distribution data persists
@@ -614,8 +617,8 @@ fn migrate_preserves_claim_state() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
 
     // Claim and verify state is consistent
@@ -647,6 +650,7 @@ fn migrate_preserves_multiple_distributions() {
             &((100 * (i + 1)) as i128),
             &deadline,
             &Map::new(&t.env),
+            &DistributionCategory::Regular,
         );
         ids.push_back(id);
     }
@@ -691,8 +695,8 @@ fn migrate_with_empty_distributions() {
         &t.currency_symbol,
         &500i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
     assert_eq!(id, 1);
 }
@@ -712,6 +716,7 @@ fn migrate_preserves_auto_distribution_config() {
         fee_rate: 50,
         fee_recipient: t.admin.clone(),
         min_claim_window: DEFAULT_MIN_CLAIM_WINDOW,
+        allow_in_kind_distributions: false,
     };
     t.distributor.update_config(&t.admin, &config);
 
@@ -723,8 +728,8 @@ fn migrate_preserves_auto_distribution_config() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
     let dist = t.distributor.get_distribution(&id);
     assert!(dist.is_active);
@@ -891,8 +896,8 @@ fn create_distribution(t: &TestEnv, token_address: &Address) -> u64 {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     )
 }
 
@@ -1119,6 +1124,7 @@ fn create_distribution_with_positive_supply_succeeds() {
         &1000i128,
         &deadline,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
     assert_eq!(id, 1);
     let dist = t.distributor.get_distribution(&id);
@@ -1141,6 +1147,7 @@ fn claim_on_valid_distribution_returns_positive_amount() {
         &1000i128,
         &deadline,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
 
     let claimed = t.distributor.claim_dividend(&id, &claimer);
@@ -1166,6 +1173,7 @@ fn get_distribution_nonexistent_panics_after_map_migration() {
         &1000i128,
         &deadline,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
     t.distributor.get_distribution(&9999u64);
 }
@@ -1183,6 +1191,7 @@ fn multiple_distributions_retrievable_by_id() {
         &1000i128,
         &deadline,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
     let id2 = t.distributor.create_distribution(
         &t.admin,
@@ -1191,6 +1200,7 @@ fn multiple_distributions_retrievable_by_id() {
         &2000i128,
         &deadline,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
     let id3 = t.distributor.create_distribution(
         &t.admin,
@@ -1199,6 +1209,7 @@ fn multiple_distributions_retrievable_by_id() {
         &3000i128,
         &deadline,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
 
     assert_eq!(t.distributor.get_distribution(&id1).total_amount, 1000);
@@ -1220,6 +1231,7 @@ fn deactivate_distribution_does_not_affect_others() {
         &1000i128,
         &deadline,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
     let id2 = t.distributor.create_distribution(
         &t.admin,
@@ -1228,6 +1240,7 @@ fn deactivate_distribution_does_not_affect_others() {
         &1000i128,
         &deadline,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
 
     t.distributor.deactivate_distribution(&t.admin, &id1);
@@ -1257,6 +1270,7 @@ fn claim_works_with_map_storage() {
         &1000i128,
         &deadline,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
 
     let claimed = t.distributor.claim_dividend(&id, &claimer);
@@ -1289,6 +1303,7 @@ fn full_period_holder_receives_full_amount() {
         &1000i128,
         &deadline,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
 
     // No snapshot recorded ⇒ treated as full-period holder.
@@ -1318,6 +1333,7 @@ fn mid_period_buyer_receives_pro_rata_amount() {
         &10_000i128,
         &deadline,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
 
     // Advance to the mid-point and register the snapshot there.
@@ -1357,6 +1373,7 @@ fn zero_duration_snapshot_yields_no_dividend() {
         &1000i128,
         &deadline,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
 
     // Advance to exactly the end_time and record snapshot there.
@@ -1380,6 +1397,7 @@ fn distribution_exposes_start_and_end_time() {
         &1000i128,
         &deadline,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
     let dist = t.distributor.get_distribution(&id);
     assert_eq!(dist.start_time, start);
@@ -1411,6 +1429,7 @@ fn record_holding_snapshot_is_idempotent() {
         &1000i128,
         &deadline,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
     let dist = t.distributor.get_distribution(&id);
 
@@ -1458,6 +1477,7 @@ fn no_lock_claim_gets_one_times_boost() {
         &1000i128,
         &deadline,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
 
     // No lock registered → 1× boost → net = 995.
@@ -1489,6 +1509,7 @@ fn thirty_day_lock_gets_1_1x_boost() {
         &1000i128,
         &deadline,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
 
     // 1.1× boost: boosted_amount = 1000 * 1_100_000 / 1_000_000 = 1100
@@ -1521,6 +1542,7 @@ fn three_sixty_five_day_lock_gets_3x_boost() {
         &1000i128,
         &deadline,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
 
     // 3× boost: boosted = 3000; fee = 0.5% = 15; net = 2985.
@@ -1552,6 +1574,7 @@ fn boost_capped_at_max_boost() {
         &1000i128,
         &deadline,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
 
     // Capped at 1.5×: boosted = 1500; fee = 0.5% = 7; net = 1493.
@@ -1629,9 +1652,200 @@ fn claim_boosted_dividend_returns_correct_net_amount() {
         &1000i128,
         &deadline,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
 
     // 1.5× boost: boosted = 1500; fee = 0.5% = 7; net = 1493.
     let claimed = t.distributor.claim_boosted_dividend(&id, &claimer);
     assert_eq!(claimed, 1493);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Issue #343: minimum distribution amount per supported currency
+// ═══════════════════════════════════════════════════════════════════════════════
+
+/// Register a second supported currency and return its token address.
+fn add_supported_currency(t: &TestEnv, symbol: &Symbol) -> Address {
+    let currency_id = t.env.register_stellar_asset_contract_v2(t.admin.clone());
+    let currency_admin = StellarAssetClient::new(&t.env, &currency_id.address());
+    currency_admin.mint(&t.admin, &10_000i128);
+    t.distributor
+        .register_currency_token(&t.admin, symbol, &currency_id.address());
+
+    let mut currencies = Vec::new(&t.env);
+    currencies.push_back(t.currency_symbol.clone());
+    currencies.push_back(symbol.clone());
+    t.distributor.update_config(
+        &t.admin,
+        &DividendConfig {
+            supported_currencies: currencies,
+            auto_distribute: false,
+            min_distribution_amount: 1000,
+            max_distribution_frequency: 86400,
+            fee_rate: 50,
+            fee_recipient: t.admin.clone(),
+            min_claim_window: DEFAULT_MIN_CLAIM_WINDOW,
+            allow_in_kind_distributions: false,
+        },
+    );
+    currency_id.address()
+}
+
+#[test]
+fn min_distribution_amount_defaults_to_global_config() {
+    let t = setup();
+    assert_eq!(
+        t.distributor.get_min_distribution_amount(&t.currency_symbol),
+        1000
+    );
+}
+
+#[test]
+fn set_min_distribution_amount_overrides_global_default() {
+    let t = setup();
+    t.distributor
+        .set_min_distribution_amount(&t.admin, &t.currency_symbol, &5000i128);
+    assert_eq!(
+        t.distributor.get_min_distribution_amount(&t.currency_symbol),
+        5000
+    );
+}
+
+#[test]
+#[should_panic]
+fn set_min_distribution_amount_requires_admin() {
+    let t = setup();
+    let attacker = Address::generate(&t.env);
+    t.distributor
+        .set_min_distribution_amount(&attacker, &t.currency_symbol, &5000i128);
+}
+
+#[test]
+#[should_panic]
+fn set_min_distribution_amount_rejects_unsupported_currency() {
+    let t = setup();
+    t.distributor.set_min_distribution_amount(
+        &t.admin,
+        &Symbol::new(&t.env, "UNKNOWN"),
+        &5000i128,
+    );
+}
+
+#[test]
+#[should_panic]
+fn set_min_distribution_amount_rejects_negative_amount() {
+    let t = setup();
+    t.distributor
+        .set_min_distribution_amount(&t.admin, &t.currency_symbol, &-1i128);
+}
+
+#[test]
+fn distribution_below_per_currency_minimum_is_rejected() {
+    let t = setup();
+    t.distributor
+        .set_min_distribution_amount(&t.admin, &t.currency_symbol, &5000i128);
+
+    let deadline = t.env.ledger().timestamp() + 86400;
+    let res = t.distributor.try_create_distribution(
+        &t.admin,
+        &t.token.address,
+        &t.currency_symbol,
+        &4999i128,
+        &deadline,
+        &Map::new(&t.env),
+        &DistributionCategory::Regular,
+    );
+    match res {
+        Err(Ok(e)) => assert_eq!(
+            InvokeError::from(e),
+            InvokeError::Contract(DividendError::MinDistributionAmountNotMet as u32)
+        ),
+        _ => panic!("expected MinDistributionAmountNotMet"),
+    }
+}
+
+#[test]
+fn distribution_at_per_currency_minimum_is_accepted() {
+    let t = setup();
+    t.distributor
+        .set_min_distribution_amount(&t.admin, &t.currency_symbol, &5000i128);
+
+    let deadline = t.env.ledger().timestamp() + 86400;
+    let id = t.distributor.create_distribution(
+        &t.admin,
+        &t.token.address,
+        &t.currency_symbol,
+        &5000i128,
+        &deadline,
+        &Map::new(&t.env),
+        &DistributionCategory::Regular,
+    );
+    assert_eq!(id, 1);
+}
+
+#[test]
+fn per_currency_minimum_does_not_apply_to_other_currencies() {
+    let t = setup();
+    let eur = Symbol::new(&t.env, "EUR");
+    let _eur_token = add_supported_currency(&t, &eur);
+
+    t.distributor
+        .set_min_distribution_amount(&t.admin, &t.currency_symbol, &5000i128);
+
+    let deadline = t.env.ledger().timestamp() + 86400;
+    // EUR still uses the global 1000 minimum.
+    let id = t.distributor.create_distribution(
+        &t.admin,
+        &t.token.address,
+        &eur,
+        &1000i128,
+        &deadline,
+        &Map::new(&t.env),
+        &DistributionCategory::Regular,
+    );
+    assert_eq!(id, 1);
+}
+
+#[test]
+fn multi_currency_distribution_is_atomic_when_an_amount_is_below_minimum() {
+    let t = setup();
+    let eur = Symbol::new(&t.env, "EUR");
+    let _eur_token = add_supported_currency(&t, &eur);
+    t.distributor
+        .set_min_distribution_amount(&t.admin, &t.currency_symbol, &5000i128);
+
+    let mut currencies = Vec::new(&t.env);
+    currencies.push_back(t.currency_symbol.clone());
+    currencies.push_back(eur);
+    let mut amounts = Vec::new(&t.env);
+    amounts.push_back(5000i128);
+    amounts.push_back(500i128); // below the global 1000 minimum
+
+    let deadline = t.env.ledger().timestamp() + 86400;
+    let res = t.distributor.try_multi_ccy_distributions(
+        &t.admin,
+        &t.token.address,
+        &currencies,
+        &amounts,
+        &deadline,
+        &Map::new(&t.env),
+    );
+    assert!(res.is_err());
+
+    // The first currency must not have been applied: no distribution exists
+    // and the id counter is unchanged.
+    assert_eq!(
+        t.distributor.get_active_distributions(&t.token.address).len(),
+        0
+    );
+    let id = t.distributor.create_distribution(
+        &t.admin,
+        &t.token.address,
+        &t.currency_symbol,
+        &5000i128,
+        &deadline,
+        &Map::new(&t.env),
+        &DistributionCategory::Regular,
+    );
+    assert_eq!(id, 1);
 }
