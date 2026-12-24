@@ -955,7 +955,7 @@ impl DividendDistributor {
 
         let dist_currency = distribution.currency.clone();
 
-if distribution.is_in_kind {
+        if distribution.is_in_kind {
     // In-kind: transfer the escrowed payout token directly
     let payout_client = TokenClient::new(&env, &distribution.payout_token);
     payout_client.transfer(&env.current_contract_address(), &claimer, &net_amount);
