@@ -84,7 +84,8 @@ pub struct ComplianceRule {
     pub min_verification_level: u32,
     pub requires_accreditation: bool,
     pub max_amount: i128,
-    /// 0 = highest priority; larger values are lower priority.
+    /// 0 = highest priority, higher values are lower priority
+    /// 0 = highest priority; larger values are evaluated later.
     pub priority: u32,
 }
 
