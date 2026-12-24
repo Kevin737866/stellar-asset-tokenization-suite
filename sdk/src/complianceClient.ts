@@ -49,6 +49,7 @@ import {
 import { DEFAULT_FEE_RATE, DEFAULT_TIMEOUT_SECONDS, DEFAULT_PAGINATION_LIMIT } from './constants';
 import { createLogger, Logger } from './logger';
 import { validateAddress, validateAmount, validateNonEmptyString, validatePositiveInteger, validateServerUrl, validateBoolean, validateRange, validateEnum } from './validation';
+import { RequestOptions, withRequestOptions } from './request';
 
 export class ComplianceClient {
   private server: Server;
@@ -161,10 +162,14 @@ export class ComplianceClient {
     }
   }
 
-  async getKYCStatus(user: Address): Promise<KYCStatus> {
+  async getKYCStatus(user: Address, options: RequestOptions = {}): Promise<KYCStatus> {
     validateAddress(user, 'user');
     try {
-      const result = await this.contract.call('get_kyc_status', new Address(user));
+      const result = await withRequestOptions(
+        () => this.contract.call('get_kyc_status', new Address(user)) as any,
+        options,
+        this.config.requestTimeoutMs
+      );
       const kycStatus = this.convertScValToKYCStatus(result.result);
       return kycStatus;
     } catch (error) {
@@ -406,9 +411,13 @@ export class ComplianceClient {
     }
   }
 
-  async getComplianceRules(): Promise<ComplianceRule[]> {
+  async getComplianceRules(options: RequestOptions = {}): Promise<ComplianceRule[]> {
     try {
-      const result = await this.contract.call('get_compliance_rules');
+      const result = await withRequestOptions(
+        () => this.contract.call('get_compliance_rules') as any,
+        options,
+        this.config.requestTimeoutMs
+      );
       const rules = this.convertScValToComplianceRuleArray(result.result);
       return rules;
     } catch (error) {
