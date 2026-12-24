@@ -60,6 +60,7 @@ pub enum DividendError {
     ReinvestmentFailed = 26,
     FeeRateNegative = 27,
     FeeRateTooHigh = 28,
+    MinDistributionAmountNotMet = 29,
 }
 
 /// Issue #133: category of a dividend distribution.
@@ -380,12 +381,7 @@ impl DividendDistributor {
     /// Overrides the global `DividendConfig.min_distribution_amount` for
     /// `currency`. A value of zero disables the floor for that currency. Only
     /// currencies already configured as supported may be given a floor.
-    pub fn set_min_distribution_amount(
-        env: Env,
-        auth: Address,
-        currency: Symbol,
-        amount: i128,
-    ) {
+    pub fn set_min_distribution_amount(env: Env, auth: Address, currency: Symbol, amount: i128) {
         crate::shared_admin::require_admin(&env, &auth);
         Self::check_version(&env);
 
@@ -433,11 +429,7 @@ impl DividendDistributor {
         Self::min_distribution_amount_for(&env, &config, &currency)
     }
 
-    fn min_distribution_amount_for(
-        env: &Env,
-        config: &DividendConfig,
-        currency: &Symbol,
-    ) -> i128 {
+    fn min_distribution_amount_for(env: &Env, config: &DividendConfig, currency: &Symbol) -> i128 {
         let minimums: Map<Symbol, i128> = env
             .storage()
             .instance()
@@ -511,8 +503,8 @@ impl DividendDistributor {
                 currency,
                 amount,
                 claim_deadline,
-                DistributionCategory::Regular,
                 metadata.clone(),
+                DistributionCategory::Regular,
             );
             ids.push_back(distribution_id);
             i += 1;
@@ -580,8 +572,8 @@ impl DividendDistributor {
         currency: Symbol,
         amount: i128,
         claim_deadline: u64,
-        category: DistributionCategory,
         metadata: Map<Symbol, Symbol>,
+        category: DistributionCategory,
     ) -> u64 {
         if amount <= 0 {
             panic_with_error!(&env, DividendError::InvalidAmount);
@@ -653,11 +645,6 @@ impl DividendDistributor {
         // Issue #126: record start/end times for time-weighted calculations.
         let start_time = now;
         let end_time = claim_deadline;
-        let currency_token_address =
-            Self::get_currency_token_address(env.clone(), currency.clone());
-
-        let currency_token_address =
-            Self::get_currency_token_address(env.clone(), currency.clone());
 
         let distribution = DividendDistribution {
             distribution_id,
@@ -1395,7 +1382,7 @@ impl DividendDistributor {
     /// plus protocol fee) recorded in `clm_tot`. Panics with
     /// [`DividendError::DistributionNotFound`] if `distribution_id` does not
     /// exist. Performs no state changes.
-    pub fn get_unclaimed_distribution_balance(env: Env, distribution_id: u64) -> i128 {
+    pub fn get_unclaimed_balance(env: Env, distribution_id: u64) -> i128 {
         let distributions: Map<u64, DividendDistribution> = env
             .storage()
             .instance()
@@ -1990,8 +1977,8 @@ impl DividendDistributor {
             currency,
             amount,
             claim_deadline,
-            category,
             metadata,
+            category,
         );
 
         env.storage()

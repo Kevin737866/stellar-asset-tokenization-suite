@@ -671,7 +671,6 @@ fn migrate_preserves_multiple_distributions() {
             &t.currency_symbol,
             &((1000 * (i + 1)) as i128),
             &deadline,
-            &DistributionCategory::Regular,
             &Map::new(&t.env),
             &DistributionCategory::Regular,
         );
@@ -1150,7 +1149,6 @@ fn create_distribution_with_positive_supply_succeeds() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
         &DistributionCategory::Regular,
     );
@@ -1174,7 +1172,6 @@ fn claim_on_valid_distribution_returns_positive_amount() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
         &DistributionCategory::Regular,
     );
@@ -1202,7 +1199,6 @@ fn get_distribution_nonexistent_panics_after_map_migration() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
         &DistributionCategory::Regular,
     );
@@ -1221,7 +1217,6 @@ fn multiple_distributions_retrievable_by_id() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
         &DistributionCategory::Regular,
     );
@@ -1231,7 +1226,6 @@ fn multiple_distributions_retrievable_by_id() {
         &t.currency_symbol,
         &2000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
         &DistributionCategory::Regular,
     );
@@ -1241,7 +1235,6 @@ fn multiple_distributions_retrievable_by_id() {
         &t.currency_symbol,
         &3000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
         &DistributionCategory::Regular,
     );
@@ -1264,7 +1257,6 @@ fn deactivate_distribution_does_not_affect_others() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
         &DistributionCategory::Regular,
     );
@@ -1274,7 +1266,6 @@ fn deactivate_distribution_does_not_affect_others() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
         &DistributionCategory::Regular,
     );
@@ -1305,7 +1296,6 @@ fn claim_works_with_map_storage() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
         &DistributionCategory::Regular,
     );
@@ -1340,7 +1330,6 @@ fn full_period_holder_receives_full_amount() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
         &DistributionCategory::Regular,
     );
@@ -1371,7 +1360,6 @@ fn mid_period_buyer_receives_pro_rata_amount() {
         &t.currency_symbol,
         &10_000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
         &DistributionCategory::Regular,
     );
@@ -1413,7 +1401,6 @@ fn zero_duration_snapshot_yields_no_dividend() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
         &DistributionCategory::Regular,
     );
@@ -1439,7 +1426,6 @@ fn distribution_exposes_start_and_end_time() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
         &DistributionCategory::Regular,
     );
@@ -1474,7 +1460,6 @@ fn record_holding_snapshot_is_idempotent() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
         &DistributionCategory::Regular,
     );
@@ -1524,7 +1509,6 @@ fn no_lock_claim_gets_one_times_boost() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
         &DistributionCategory::Regular,
     );
@@ -1554,7 +1538,6 @@ fn thirty_day_lock_gets_1_1x_boost() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
         &DistributionCategory::Regular,
     );
@@ -1585,7 +1568,6 @@ fn three_sixty_five_day_lock_gets_3x_boost() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
         &DistributionCategory::Regular,
     );
@@ -1615,7 +1597,6 @@ fn boost_capped_at_max_boost() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
         &DistributionCategory::Regular,
     );
@@ -1685,7 +1666,6 @@ fn claim_boosted_dividend_returns_correct_net_amount() {
         &t.currency_symbol,
         &1000i128,
         &deadline,
-        &DistributionCategory::Regular,
         &Map::new(&t.env),
         &DistributionCategory::Regular,
     );
@@ -1730,7 +1710,8 @@ fn add_supported_currency(t: &TestEnv, symbol: &Symbol) -> Address {
 fn min_distribution_amount_defaults_to_global_config() {
     let t = setup();
     assert_eq!(
-        t.distributor.get_min_distribution_amount(&t.currency_symbol),
+        t.distributor
+            .get_min_distribution_amount(&t.currency_symbol),
         1000
     );
 }
@@ -1741,7 +1722,8 @@ fn set_min_distribution_amount_overrides_global_default() {
     t.distributor
         .set_min_distribution_amount(&t.admin, &t.currency_symbol, &5000i128);
     assert_eq!(
-        t.distributor.get_min_distribution_amount(&t.currency_symbol),
+        t.distributor
+            .get_min_distribution_amount(&t.currency_symbol),
         5000
     );
 }
@@ -1759,11 +1741,8 @@ fn set_min_distribution_amount_requires_admin() {
 #[should_panic]
 fn set_min_distribution_amount_rejects_unsupported_currency() {
     let t = setup();
-    t.distributor.set_min_distribution_amount(
-        &t.admin,
-        &Symbol::new(&t.env, "UNKNOWN"),
-        &5000i128,
-    );
+    t.distributor
+        .set_min_distribution_amount(&t.admin, &Symbol::new(&t.env, "UNKNOWN"), &5000i128);
 }
 
 #[test]
@@ -1870,7 +1849,9 @@ fn multi_currency_distribution_is_atomic_when_an_amount_is_below_minimum() {
     // The first currency must not have been applied: no distribution exists
     // and the id counter is unchanged.
     assert_eq!(
-        t.distributor.get_active_distributions(&t.token.address).len(),
+        t.distributor
+            .get_active_distributions(&t.token.address)
+            .len(),
         0
     );
     let id = t.distributor.create_distribution(

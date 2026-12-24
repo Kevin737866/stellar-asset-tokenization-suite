@@ -896,12 +896,7 @@ fn dispute_under_review_can_be_resolved() {
         Symbol::new(&env, "under_review")
     );
 
-    client.resolve_dispute(
-        &admin,
-        &dispute_id,
-        &Symbol::new(&env, "rejected"),
-        &0i128,
-    );
+    client.resolve_dispute(&admin, &dispute_id, &Symbol::new(&env, "rejected"), &0i128);
     assert_eq!(
         client.get_dispute(&dispute_id).status,
         Symbol::new(&env, "resolved_rejected")
@@ -1095,8 +1090,10 @@ fn set_freshness_window_by_non_admin_panics() {
 #[test]
 #[should_panic]
 fn set_zero_freshness_window_panics() {
-    let (env, admin, _oracle, client) = setup();
+    let (_env, admin, _oracle, client) = setup();
     client.set_oracle_freshness_window(&admin, &0u64);
+}
+
 // Issue #364: events for custody proof acceptance and rejection
 // ═══════════════════════════════════════════════════════════════════════════════
 
@@ -1113,11 +1110,7 @@ fn assert_event_published(env: &Env, name: &str) {
     panic!("expected event `{name}` to be published");
 }
 
-fn seed_registered_asset(
-    env: &Env,
-    client: &CustodyValidatorClient<'static>,
-    asset: &Address,
-) {
+fn seed_registered_asset(env: &Env, client: &CustodyValidatorClient<'static>, asset: &Address) {
     let registration = AssetRegistration {
         asset_address: asset.clone(),
         asset_type: Symbol::new(env, "real_estate"),
@@ -1131,11 +1124,8 @@ fn seed_registered_asset(
     };
     env.as_contract(&client.address, || {
         let key = Symbol::new(env, "registered_assets");
-        let mut assets: Map<Address, AssetRegistration> = env
-            .storage()
-            .instance()
-            .get(&key)
-            .unwrap_or(Map::new(env));
+        let mut assets: Map<Address, AssetRegistration> =
+            env.storage().instance().get(&key).unwrap_or(Map::new(env));
         assets.set(asset.clone(), registration);
         env.storage().instance().set(&key, &assets);
     });

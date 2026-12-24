@@ -265,7 +265,6 @@ fn test_complete_asset_lifecycle() {
         &Symbol::new(&t.env, "USDC"),
         &10_000i128,
         &(t.env.ledger().timestamp() + 86400 * 30),
-        &crate::dividend_distributor::DistributionCategory::Regular,
         &Map::new(&t.env),
         &DistributionCategory::Regular,
     );
@@ -832,7 +831,6 @@ fn test_full_workflow_end_to_end() {
         &Symbol::new(&t.env, "USDC"),
         &50_000i128,
         &(t.env.ledger().timestamp() + 86400 * 30),
-        &crate::dividend_distributor::DistributionCategory::Regular,
         &Map::new(&t.env),
         &DistributionCategory::Regular,
     );
@@ -985,7 +983,6 @@ fn test_unauthorized_access_rejection() {
             &Symbol::new(&t.env, "USDC"),
             &10_000i128,
             &(t.env.ledger().timestamp() + 86400),
-            &crate::dividend_distributor::DistributionCategory::Regular,
             &Map::new(&t.env),
             &DistributionCategory::Regular,
         );
@@ -1038,7 +1035,6 @@ fn test_deploy_kyc_dividend_custody_workflow() {
         &Symbol::new(&t.env, "USDC"),
         &10_000i128,
         &(t.env.ledger().timestamp() + 86400 * 30),
-        &crate::dividend_distributor::DistributionCategory::Regular,
         &Map::new(&t.env),
         &DistributionCategory::Regular,
     );

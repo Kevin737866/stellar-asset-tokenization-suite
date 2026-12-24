@@ -511,8 +511,8 @@ fn gas_bench_claim_dividend() {
         &currency,
         &100_000_000i128,
         &(t.env.ledger().timestamp() + 86400 * 30),
-        &crate::dividend_distributor::DistributionCategory::Regular,
         &Map::new(&t.env),
+        &crate::dividend_distributor::DistributionCategory::Regular,
     );
 
     t.env
@@ -537,8 +537,8 @@ fn gas_bench_create_distribution() {
         &currency,
         &1_000_000i128,
         &(t.env.ledger().timestamp() + 86400 * 30),
-        &crate::dividend_distributor::DistributionCategory::Regular,
         &Map::new(&t.env),
+        &crate::dividend_distributor::DistributionCategory::Regular,
     );
     let gas = get_gas_consumed(&t.env);
 
