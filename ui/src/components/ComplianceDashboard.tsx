@@ -1,9 +1,10 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { StellarRWASDK } from '../../sdk/src';
-import { Address } from '../../sdk/src';
-import { KYCStatus, VerificationLevel, TransferLimits } from '../../sdk/src/types';
+import { Address } from '@stellar/stellar-sdk';
+import type { StellarRWASDK } from '../lib/sdkTypes';
+import { VerificationLevel } from '../lib/types';
+import type { KYCStatus, TransferLimits } from '../lib/types';
 import { useToast, useErrorTranslator } from './Toast';
 
 interface ComplianceDashboardProps {
@@ -57,8 +58,8 @@ export default function ComplianceDashboard({ sdk, userAddress }: ComplianceDash
 
   const [kycStatus, setKycStatus] = useState<KYCStatus | null>(null);
   const [transferLimits, setTransferLimits] = useState<TransferLimits | null>(null);
-  const [isBlacklisted, setIsBlacklisted] = useState<boolean>(false);
-  const [isWhitelisted, setIsWhitelisted] = useState<boolean>(false);
+  const [isBlacklisted] = useState<boolean>(false);
+  const [isWhitelisted] = useState<boolean>(false);
 
   const [isLoading, setIsLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
@@ -86,7 +87,7 @@ export default function ComplianceDashboard({ sdk, userAddress }: ComplianceDash
       if (limits.status === 'fulfilled' && limits.value) {
         setTransferLimits(limits.value as unknown as TransferLimits);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       const { title, message } = translateError(err);
       setFetchError(message);
       if (showToasts) {
@@ -130,7 +131,7 @@ export default function ComplianceDashboard({ sdk, userAddress }: ComplianceDash
           break;
       }
       fetchData(false);
-    } catch (err: any) {
+    } catch (err: unknown) {
       const { title, message } = translateError(err);
       toast.error(title, message);
     } finally {

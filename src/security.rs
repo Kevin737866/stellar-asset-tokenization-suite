@@ -2,6 +2,8 @@ use crate::asset_class_handlers::{
     set_legal_document_hash, validate_legal_document_hash, validate_metadata_size, AssetClassError,
 };
 use crate::asset_factory::AssetConfig;
+#[cfg(target_arch = "wasm32")]
+use alloc::string::ToString;
 use soroban_sdk::{
     contracterror, contracttype, panic_with_error, BytesN, Env, String, Symbol, Vec,
 };
@@ -66,15 +68,15 @@ pub fn create_security_config(
     let mut metadata = base_config.metadata;
     metadata.set(
         Symbol::new(&env, "equity_type"),
-        String::from_str(&env, &security_config.equity_type.to_string()),
+        crate::symbol_metadata(&env, &security_config.equity_type),
     );
     metadata.set(
         Symbol::new(&env, "regulation_framework"),
-        String::from_str(&env, &security_config.regulation_framework.to_string()),
+        crate::symbol_metadata(&env, &security_config.regulation_framework),
     );
     metadata.set(
         Symbol::new(&env, "isin"),
-        String::from_str(&env, &security_config.isin.to_string()),
+        crate::symbol_metadata(&env, &security_config.isin),
     );
     metadata.set(
         Symbol::new(&env, "regulatory_reporting"),

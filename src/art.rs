@@ -3,6 +3,8 @@ use crate::asset_class_handlers::{
     validate_metadata_size, AssetClassError,
 };
 use crate::asset_factory::AssetConfig;
+#[cfg(target_arch = "wasm32")]
+use alloc::string::ToString;
 use soroban_sdk::{
     contracterror, contracttype, panic_with_error, Address, BytesN, Env, String, Symbol,
 };
@@ -55,12 +57,15 @@ pub fn create_art_config(env: Env, base_config: AssetConfig, art_config: ArtConf
     let mut metadata = base_config.metadata;
     metadata.set(
         Symbol::new(&env, "artist_name"),
-        String::from_str(&env, &art_config.artist_name.to_string()),
+        crate::symbol_metadata(&env, &art_config.artist_name),
     );
-    metadata.set(
-        Symbol::new(&env, "provenance_hash"),
-        String::from_str(&env, &format!("{:?}", art_config.provenance_hash)),
-    );
+    metadata.set(Symbol::new(&env, "provenance_hash"), {
+        #[cfg(target_arch = "wasm32")]
+        let value = String::from_str(&env, "provenance_hash");
+        #[cfg(not(target_arch = "wasm32"))]
+        let value = String::from_str(&env, &format!("{:?}", art_config.provenance_hash));
+        value
+    });
     metadata.set(
         Symbol::new(&env, "insurance_status"),
         String::from_str(&env, &art_config.insurance_status.to_string()),

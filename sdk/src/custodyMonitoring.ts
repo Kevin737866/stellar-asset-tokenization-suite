@@ -1,5 +1,6 @@
 import { CustodyClient, CustodyAttestation, CustodianRegistry, DisputeRecord } from './custody';
-import { Server, Keypair } from '@stellar/stellar-base';
+import { Keypair } from '@stellar/stellar-base';
+import { Horizon } from '@stellar/stellar-sdk';
 import axios from 'axios';
 import { REPUTATION_SCORE_LOW_THRESHOLD, YEAR_IN_MILLISECONDS, MONTH_IN_MILLISECONDS, DAY_IN_MILLISECONDS, MILLISECONDS_PER_MINUTE } from './constants';
 import { createLogger, Logger } from './logger';
@@ -74,7 +75,7 @@ export class CustodyMonitoring {
     private custodyClient: CustodyClient;
     private config: MonitoringConfig;
     private monitoringInterval?: NodeJS.Timeout;
-    private server: Server;
+    private server: InstanceType<typeof Horizon.Server>;
     private logger: Logger;
 
     constructor(
@@ -86,15 +87,15 @@ export class CustodyMonitoring {
         validatePositiveInteger(config.monitoringFrequency, 'monitoringFrequency');
         this.custodyClient = custodyClient;
         this.config = config;
-        this.server = new Server(serverUrl);
+        this.server = new Horizon.Server(serverUrl);
         this.logger = createLogger('CustodyMonitoring');
     }
 
     async startMonitoring(): Promise<void> {
         this.logger.info('Starting custody monitoring...');
-        
+
         await this.performMonitoringCycle();
-        
+
         this.monitoringInterval = setInterval(
             async () => {
                 try {
@@ -117,34 +118,34 @@ export class CustodyMonitoring {
 
     private async performMonitoringCycle(): Promise<void> {
         this.logger.info(`Performing monitoring cycle at ${new Date().toISOString()}`);
-        
+
         const alerts: CustodyAlert[] = [];
-        
+
         const attestationAlerts = await this.checkAttestationExpiry();
         alerts.push(...attestationAlerts);
-        
+
         const reputationAlerts = await this.checkCustodianReputation();
         alerts.push(...reputationAlerts);
-        
+
         const insuranceAlerts = await this.checkInsuranceStatus();
         alerts.push(...insuranceAlerts);
-        
+
         const disputeAlerts = await this.checkDisputeStatus();
         alerts.push(...disputeAlerts);
-        
+
         if (alerts.length > 0) {
             await this.sendAlerts(alerts);
         }
-        
+
         this.logger.info(`Monitoring cycle completed. Found ${alerts.length} alerts.`);
     }
 
     private async checkAttestationExpiry(): Promise<CustodyAlert[]> {
         const alerts: CustodyAlert[] = [];
-        
+
         try {
             const contractAlerts = await this.custodyClient['getCustodyAlerts']();
-            
+
             for (const [assetId, alertType] of contractAlerts) {
                 const validTypes = ['attestation_expired', 'attestation_expiring_soon', 'invalid_attestation', 'custodian_reputation_low', 'insurance_lapsed'] as const;
             const safeAlertType: CustodyAlert['alertType'] = validTypes.includes(alertType as any)
@@ -159,32 +160,32 @@ export class CustodyMonitoring {
                     timestamp: Date.now(),
                     recommendedAction: this.getRecommendedAction(alertType)
                 };
-                
+
                 alerts.push(alert);
             }
-            
+
             const expiringSoonAlerts = await this.checkExpiringSoonAttestations();
             alerts.push(...expiringSoonAlerts);
-            
+
         } catch (error) {
             this.logger.error('Error checking attestation expiry:', { error });
         }
-        
+
         return alerts;
     }
 
     private async checkExpiringSoonAttestations(): Promise<CustodyAlert[]> {
         const alerts: CustodyAlert[] = [];
-        
+
         return alerts;
     }
 
     private async checkCustodianReputation(): Promise<CustodyAlert[]> {
         const alerts: CustodyAlert[] = [];
-        
+
         try {
             const custodians = await this.custodyClient.listActiveCustodians();
-            
+
             for (const custodian of custodians) {
                 if (custodian.reputationScore < this.config.alertThresholds.minimumReputationScore) {
                     const alert: CustodyAlert = {
@@ -195,10 +196,10 @@ export class CustodyMonitoring {
                         timestamp: Date.now(),
                         recommendedAction: 'Review custodian performance and consider suspension'
                     };
-                    
+
                     alerts.push(alert);
                 }
-                
+
                 const totalDisputes = custodian.successfulDisputes + custodian.failedDisputes;
                 if (totalDisputes > 0) {
                     const failureRate = custodian.failedDisputes / totalDisputes;
@@ -211,7 +212,7 @@ export class CustodyMonitoring {
                             timestamp: Date.now(),
                             recommendedAction: 'Investigate dispute patterns and provide additional training'
                         };
-                        
+
                         alerts.push(alert);
                     }
                 }
@@ -219,19 +220,19 @@ export class CustodyMonitoring {
         } catch (error) {
             this.logger.error('Error checking custodian reputation:', { error });
         }
-        
+
         return alerts;
     }
 
     private async checkInsuranceStatus(): Promise<CustodyAlert[]> {
         const alerts: CustodyAlert[] = [];
-        
+
         return alerts;
     }
 
     private async checkDisputeStatus(): Promise<CustodyAlert[]> {
         const alerts: CustodyAlert[] = [];
-        
+
         return alerts;
     }
 
@@ -292,15 +293,15 @@ export class CustodyMonitoring {
         if (this.config.notificationChannels.email) {
             await this.sendEmailAlerts(criticalAlerts.concat(highAlerts));
         }
-        
+
         if (this.config.notificationChannels.webhook) {
             await this.sendWebhookAlerts(alerts);
         }
-        
+
         if (this.config.notificationChannels.slack) {
             await this.sendSlackAlerts(criticalAlerts.concat(highAlerts));
         }
-        
+
         for (const alert of alerts) {
             this.logger.info(`[${alert.severity.toUpperCase()}] ${alert.message}`);
         }
@@ -312,7 +313,7 @@ export class CustodyMonitoring {
 
     private async sendWebhookAlerts(alerts: CustodyAlert[]): Promise<void> {
         if (!this.config.notificationChannels.webhook) return;
-        
+
         try {
             await axios.post(this.config.notificationChannels.webhook, {
                 alerts,
@@ -331,11 +332,11 @@ export class CustodyMonitoring {
     async getCustodianMetrics(custodianAddress: string): Promise<CustodianMetrics> {
         validateAddress(custodianAddress, 'custodianAddress');
         const custodian = await this.custodyClient.getCustodianInfo(custodianAddress);
-        
+
         const totalDisputes = custodian.successfulDisputes + custodian.failedDisputes;
-        const disputeSuccessRate = totalDisputes > 0 ? 
+        const disputeSuccessRate = totalDisputes > 0 ?
             (custodian.successfulDisputes / totalDisputes) * 100 : 100;
-        
+
         return {
             custodianAddress: custodian.custodianAddress,
             name: custodian.name,
@@ -382,7 +383,7 @@ export class CustodyMonitoring {
             validatePositiveInteger(newConfig.monitoringFrequency, 'monitoringFrequency');
         }
         this.config = { ...this.config, ...newConfig };
-        
+
         if (newConfig.monitoringFrequency && this.monitoringInterval) {
             this.stopMonitoring();
             this.startMonitoring();

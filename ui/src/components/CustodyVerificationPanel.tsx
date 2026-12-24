@@ -15,21 +15,16 @@ import {
   AlertTriangle,
   XCircle,
   FileText,
-  Building2,
-  UserCheck,
   Calendar,
   ShieldAlert,
   Upload,
   Globe,
-  Key,
   Banknote,
   Loader2,
-  ExternalLink,
   ChevronDown,
   ChevronUp,
   Search,
 } from 'lucide-react';
-import { useTheme } from '@/theme';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -164,8 +159,6 @@ export default function CustodyVerificationPanel({
   onSubmitProof,
   isLoading = false,
 }: CustodyVerificationPanelProps) {
-  const { resolvedTheme } = useTheme();
-
   // State
   const [showSubmitForm, setShowSubmitForm] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -235,8 +228,8 @@ export default function CustodyVerificationPanel({
       setSubmitSuccess('Proof submitted successfully!');
       setProofForm({ type: 'physical', proofHash: '', metadataKey: '', metadataValue: '' });
       setTimeout(() => setSubmitSuccess(null), 5000);
-    } catch (err: any) {
-      setSubmitError(err?.message || 'Failed to submit proof');
+    } catch (err: unknown) {
+      setSubmitError(err instanceof Error ? err.message : 'Failed to submit proof');
     } finally {
       setSubmitting(false);
     }

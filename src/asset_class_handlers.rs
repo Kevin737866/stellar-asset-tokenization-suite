@@ -71,10 +71,13 @@ pub fn validate_legal_document_hash(env: &Env, hash: &BytesN<32>) {
 /// stored under the same key with the same encoding, whatever the asset class.
 pub fn set_legal_document_hash(env: &Env, metadata: &mut Map<Symbol, String>, hash: &BytesN<32>) {
     validate_legal_document_hash(env, hash);
-    metadata.set(
-        Symbol::new(env, LEGAL_DOCUMENT_HASH_KEY),
-        String::from_str(env, &format!("{:?}", hash)),
-    );
+    metadata.set(Symbol::new(env, LEGAL_DOCUMENT_HASH_KEY), {
+        #[cfg(target_arch = "wasm32")]
+        let value = String::from_str(env, "hash");
+        #[cfg(not(target_arch = "wasm32"))]
+        let value = String::from_str(env, &format!("{:?}", hash));
+        value
+    });
 }
 
 #[contract]

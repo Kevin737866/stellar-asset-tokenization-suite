@@ -41,7 +41,7 @@ const mockSendTransaction = jest.fn();
 const mockGetAccount = jest.fn();
 const mockSimulateTransaction = jest.fn();
 
-jest.mock('stellar-sdk', () => {
+jest.mock('@stellar/stellar-sdk', () => {
   class MockAddress {
     private readonly value: string;
     constructor(value: string) {
@@ -84,7 +84,7 @@ jest.mock('stellar-sdk', () => {
   };
 });
 
-import { Address } from 'stellar-sdk';
+import { Address } from '@stellar/stellar-sdk';
 
 const CALLER_A = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
 const CALLER_B = 'GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';

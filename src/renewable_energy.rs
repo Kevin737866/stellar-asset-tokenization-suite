@@ -1,5 +1,7 @@
 use crate::asset_class_handlers::{set_legal_document_hash, validate_legal_document_hash};
 use crate::asset_factory::AssetConfig;
+#[cfg(target_arch = "wasm32")]
+use alloc::string::ToString;
 use soroban_sdk::{contracterror, contracttype, panic_with_error, BytesN, Env, String, Symbol};
 
 #[contracterror]
@@ -57,7 +59,7 @@ pub fn create_rec_config(env: Env, base_config: AssetConfig, rec_config: RECConf
     let mut metadata = base_config.metadata;
     metadata.set(
         Symbol::new(&env, "energy_source"),
-        String::from_str(&env, &rec_config.energy_source.to_string()),
+        crate::symbol_metadata(&env, &rec_config.energy_source),
     );
     metadata.set(
         Symbol::new(&env, "mwh_amount"),
@@ -65,7 +67,7 @@ pub fn create_rec_config(env: Env, base_config: AssetConfig, rec_config: RECConf
     );
     metadata.set(
         Symbol::new(&env, "grid_region"),
-        String::from_str(&env, &rec_config.grid_region.to_string()),
+        crate::symbol_metadata(&env, &rec_config.grid_region),
     );
     metadata.set(
         Symbol::new(&env, "compliance_period_expiry"),
