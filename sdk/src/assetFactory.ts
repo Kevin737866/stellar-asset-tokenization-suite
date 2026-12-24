@@ -17,6 +17,7 @@ import { ErrorCode } from './types';
 import { DEFAULT_DECIMALS, DEFAULT_FEE_RATE, DEFAULT_TIMEOUT_SECONDS, HOLDING_PERIOD_RULE_144, HOLDING_PERIOD_DEFAULT, HOLDING_PERIOD_INVOICE, HOLDING_PERIOD_ART, HOLDING_PERIOD_SECURITY, TRANSFER_LIMIT_REAL_ESTATE, TRANSFER_LIMIT_COMMODITY, TRANSFER_LIMIT_INVOICE, TRANSFER_LIMIT_SECURITY, TRANSFER_LIMIT_ART, TRANSFER_LIMIT_CARBON_CREDIT, RENTAL_YIELD_MAX_BASIS_POINTS, VALID_PURITY_GRADES, VALID_CREDIT_RATINGS, VALID_REGULATION_FRAMEWORKS, DAY_IN_SECONDS } from './constants';
 import { createLogger, Logger } from './logger';
 import { validateAddress, validateAmount, validateNonEmptyString, validatePositiveInteger, validateServerUrl, validateContractId, validateNonNegativeInteger, validateRange } from './validation';
+import { RequestOptions, withRequestOptions } from './request';
 
 export enum AssetClass {
   RealEstate = 0,
@@ -133,6 +134,7 @@ export class AssetFactory {
   private contract: Contract;
   private networkPassphrase: string;
   private logger: Logger;
+  private requestTimeoutMs?: number;
 
   /**
    * Create a new AssetFactory client.
@@ -145,7 +147,8 @@ export class AssetFactory {
   constructor(
     serverUrl: string,
     contractId: string,
-    networkPassphrase: string = 'Test SDF Network ; September 2015'
+    networkPassphrase: string = 'Test SDF Network ; September 2015',
+    requestTimeoutMs?: number
   ) {
     validateServerUrl(serverUrl, 'serverUrl');
     validateContractId(contractId, 'contractId');
@@ -153,6 +156,7 @@ export class AssetFactory {
     this.server = new Server(serverUrl);
     this.contract = new Contract(contractId);
     this.networkPassphrase = networkPassphrase;
+    this.requestTimeoutMs = requestTimeoutMs;
     this.logger = createLogger('AssetFactory');
     this.logger.info('AssetFactory initialized', { contractId });
   }
@@ -454,11 +458,15 @@ export class AssetFactory {
    *   `name`, `assetClass`, `totalSupply`, `tokenAddress`, `createdAt`,
    *   and `isPaused`.
    */
-  async getAllAssets(): Promise<any[]> {
+  async getAllAssets(options: RequestOptions = {}): Promise<any[]> {
     try {
-      const result = await this.server.getContractData(
-        this.contract.getStellarAccountId(),
-        xdr.ScVal.scvSymbol('registry')
+      const result = await withRequestOptions(
+        () => this.server.getContractData(
+          this.contract.getStellarAccountId(),
+          xdr.ScVal.scvSymbol('registry')
+        ),
+        options,
+        this.requestTimeoutMs
       );
 
       if (!result.val) {

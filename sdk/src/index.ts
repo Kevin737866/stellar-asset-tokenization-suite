@@ -9,6 +9,7 @@ import { ComplianceClient } from './complianceClient';
 import { CustodyClient } from './custody';
 import { CustodyMonitoring } from './custodyMonitoring';
 import {
+  classifySimulationError,
   InvalidParametersError,
   UnauthorizedError,
   RWASDKError,
@@ -26,6 +27,7 @@ import {
   STELLAR_NETWORKS,
 } from './constants';
 import { createLogger, Logger } from './logger';
+import { validateRequestTimeout } from './request';
 import { validateAddress, validateAmount, validateNonEmptyString, validatePositiveInteger, validateServerUrl, validateContractId, validateBoolean, validateEnum, validateRange } from './validation';
 import {
   GasEstimator,
@@ -344,13 +346,15 @@ const BATCH_OVERHEAD_FEE = 1000;
  */
 function normalizeSimulationResult(simulation: any): SimulationResult {
   if (!simulation || typeof simulation !== 'object') {
+    const errorMessage = 'Simulation returned no result';
     return {
       success: false,
       events: [],
       returnValue: null,
       gasUsed: '0',
       storageChanges: [],
-      errorMessage: 'Simulation returned no result',
+      errorMessage,
+      errorCode: classifySimulationError(errorMessage),
     };
   }
 
@@ -379,6 +383,7 @@ function normalizeSimulationResult(simulation: any): SimulationResult {
     gasUsed: String(simulation.cost?.cpuInsns || 0),
     storageChanges,
     errorMessage,
+    errorCode: isSuccess ? undefined : classifySimulationError(errorMessage),
   };
 }
 
@@ -694,6 +699,9 @@ export class StellarRWASDK {
   constructor(config: RWASDKConfig & { retry?: Partial<RetryConfig> }) {
     validateServerUrl(config.stellar.serverUrl, 'config.stellar.serverUrl');
     validateNonEmptyString(config.stellar.passphrase, 'config.stellar.passphrase');
+    if (config.requestTimeoutMs !== undefined) {
+      validateRequestTimeout(config.requestTimeoutMs);
+    }
     this.config = config;
     this.retryConfig = { ...defaultRetryConfig, ...(config.retry ?? {}) };
     this.logger = createLogger('StellarRWASDK');
@@ -703,7 +711,8 @@ export class StellarRWASDK {
     this.assetFactory = new AssetFactory(
       config.stellar.serverUrl,
       config.contracts.assetFactory,
-      config.stellar.passphrase
+      config.stellar.passphrase,
+      config.requestTimeoutMs
     );
     this.complianceClient = new ComplianceClient(config);
     this.dividendClient = new DividendClient(config);
@@ -1196,7 +1205,7 @@ export class StellarRWASDK {
     if (!simulation.success) {
       throw new TransactionError(
         `Transaction validation failed: ${simulation.errorMessage}`,
-        { simulation }
+        { simulation, errorCode: simulation.errorCode }
       );
     }
     return simulation;
@@ -1495,6 +1504,7 @@ export function createStellarRWASDK(
     horizonUrl?: string;
     defaultFeeRate?: number;
     defaultTimeout?: number;
+    requestTimeoutMs?: number;
   }
 ): StellarRWASDK {
   const config = STELLAR_NETWORKS[network];
@@ -1508,7 +1518,8 @@ export function createStellarRWASDK(
     },
     contracts,
     defaultFeeRate: options?.defaultFeeRate || DEFAULT_FEE_RATE,
-    defaultTimeout: options?.defaultTimeout || DEFAULT_TIMEOUT_SECONDS
+    defaultTimeout: options?.defaultTimeout || DEFAULT_TIMEOUT_SECONDS,
+    requestTimeoutMs: options?.requestTimeoutMs
   };
 
   return new StellarRWASDK(sdkConfig);
@@ -1566,3 +1577,13 @@ export function parseAmount(amount: string, decimals: number = DEFAULT_DECIMALS)
 // ─── Default export ───────────────────────────────────────────────────────────
 export default StellarRWASDK;
 export { MetricsCollector, ConsoleExporter, PrometheusExporter, NoopExporter, createMetricsCollector } from './telemetry';
+
+// ─── Read-only request options (Issues #391, #392) ───────────────────────────
+export {
+  DEFAULT_REQUEST_TIMEOUT_MS,
+  RequestAbortedError,
+  validateRequestTimeout,
+  resolveRequestTimeout,
+  withRequestOptions,
+  type RequestOptions,
+} from './request';

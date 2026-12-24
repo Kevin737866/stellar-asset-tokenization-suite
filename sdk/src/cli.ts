@@ -63,6 +63,8 @@ export interface TransactionIdentifierOutput {
   ledger: number | null;
   /** True when the command stopped without submitting a transaction. */
   skipped?: boolean;
+  /** True when `--dry-run` was used: inputs were checked, nothing was submitted. */
+  dryRun?: boolean;
   /** Liquidity pool id (create-pool only). */
   poolId?: string;
   /** RWA token contract address (liquidate only). */
@@ -76,6 +78,25 @@ export interface CliStructuredErrorOutput {
   ok: false;
   exitCode: number;
   error: string;
+}
+
+/** Structured output emitted on stdout for `generate-types --json`. */
+export interface GenerateTypesOutput {
+  ok: true;
+  command: 'generate-types';
+  schemasLoaded: number;
+  declaredTypes: string[];
+  warnings: string[];
+  outFile: string | null;
+  written: boolean;
+  dryRun: boolean;
+  code: string;
+}
+
+/** Structured output emitted on stdout for `verify-contracts --json`. */
+export interface VerifyContractsOutput extends VerifyContractsResult {
+  ok: true;
+  command: 'verify-contracts';
 }
 
 let jsonMode = false;
@@ -98,6 +119,12 @@ export interface CliDeps {
   createHorizonServer?: (
     horizonUrl: string
   ) => Pick<Horizon.Server, 'loadAccount' | 'submitTransaction'>;
+  /**
+   * Confirmation seam for mainnet write commands. Receives the command name
+   * and network, and resolves true only when the operator confirmed. Tests
+   * inject this instead of driving stdin.
+   */
+  confirmMainnet?: (command: string, network: string) => Promise<boolean>;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -147,8 +174,16 @@ Commands:
   generate-types  Generate TypeScript types from Soroban contract schemas
   verify-contracts Verify the configured contract addresses for a network
 
-Transaction commands accept --json to print one JSON object to stdout with
-{ ok, command, network, hash, ledger, ...ids }. Progress logs go to stderr.
+All commands accept --json to print one machine-readable JSON object to stdout.
+Transaction commands emit { ok, command, network, hash, ledger, ...ids };
+generate-types and verify-contracts emit their report object. Progress logs
+go to stderr, and failures emit a structured error object on stderr.
+
+Mainnet safety:
+  Write commands (create-pool, liquidate) on --network mainnet require an
+explicit confirmation. Pass --confirm-mainnet for non-interactive use, or
+answer the confirmation prompt when running in a terminal. Without
+confirmation the command exits 2 before any network call or submission.
 
 Global Options:
   --interactive, -i   Launch guided interactive prompt mode
@@ -191,6 +226,7 @@ Options:
                           (default: sdk/src/types.ts when present)
   --no-client             Do not emit the <Name>Client interface
   --dry-run               Print the result and warnings without writing --out
+  --json                  Emit one JSON object with the generator result
   --help, -h              Show this help message
 `);
 }
@@ -206,7 +242,9 @@ function collectRepeated(args: string[], flag: string): string[] {
   return out;
 }
 
-async function runGenerateTypes(args: string[]): Promise<void> {
+async function runGenerateTypes(
+  args: string[]
+): Promise<GenerateTypesOutput | undefined> {
   if (args.includes('--help') || args.includes('-h')) {
     printGenerateTypesHelp();
     return;
@@ -223,7 +261,7 @@ async function runGenerateTypes(args: string[]): Promise<void> {
   }
 
   if (contracts.length === 0 && schemaFiles.length === 0) {
-    printGenerateTypesHelp();
+    if (!jsonMode) printGenerateTypesHelp();
     throw new CliValidationError('Provide --contracts <ids> or at least one --schema <file.json>');
   }
 
@@ -259,19 +297,36 @@ async function runGenerateTypes(args: string[]): Promise<void> {
     throw error;
   }
 
-  console.log(`Loaded ${result.schemasLoaded} schema(s); declared ${result.declaredTypes.length} type(s).`);
-  for (const warning of result.warnings) {
-    console.warn(`⚠️  ${warning}`);
+  const dryRun = options['dry-run'] === 'true';
+  const output: GenerateTypesOutput = {
+    ok: true,
+    command: 'generate-types',
+    schemasLoaded: result.schemasLoaded,
+    declaredTypes: result.declaredTypes,
+    warnings: result.warnings,
+    outFile: result.outFile ?? options['out'] ?? null,
+    written: result.written,
+    dryRun,
+    code: result.code,
+  };
+
+  if (!jsonMode) {
+    console.log(`Loaded ${result.schemasLoaded} schema(s); declared ${result.declaredTypes.length} type(s).`);
+    for (const warning of result.warnings) {
+      console.warn(`⚠️  ${warning}`);
+    }
+
+    if (result.written) {
+      console.log(`✅ Wrote ${result.outFile}`);
+    } else if (options['out'] && dryRun) {
+      console.log(`(dry run) would write ${options['out']}`);
+      console.log(result.code);
+    } else {
+      console.log(result.code);
+    }
   }
 
-  if (result.written) {
-    console.log(`✅ Wrote ${result.outFile}`);
-  } else if (options['out'] && options['dry-run'] === 'true') {
-    console.log(`(dry run) would write ${options['out']}`);
-    console.log(result.code);
-  } else {
-    console.log(result.code);
-  }
+  return output;
 }
 
 function printCreatePoolHelp() {
@@ -292,6 +347,9 @@ Options:
   --horizon-url <url>    Horizon server URL (optional, overrides default for network)
   --slippage <slippage>  Slippage tolerance as a decimal (default: 0.01 for 1%)
   --json                 Emit one JSON object with the transaction identifiers
+  --confirm-mainnet      Explicitly confirm a write operation on mainnet
+                         (otherwise mainnet prompts, or fails with exit 2
+                         when no terminal is attached)
   --help, -h             Show this help message
 `);
 }
@@ -318,6 +376,9 @@ Options:
   --horizon-url <url>           Horizon server URL (optional, overrides default for network)
   --force                       Skip collateralization check and liquidate unconditionally
   --json                        Emit one JSON object with the transaction identifiers
+  --confirm-mainnet             Explicitly confirm a write operation on mainnet
+                                (otherwise mainnet prompts, or fails with exit 2
+                                when no terminal is attached)
   --help, -h                    Show this help message
 `);
 }
@@ -342,6 +403,66 @@ function parseArgs(args: string[]): Record<string, string> {
     }
   }
   return options;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Mainnet write-operation confirmation
+// ─────────────────────────────────────────────────────────────────────────────
+
+const MAINNET_CONFIRM_FLAG = 'confirm-mainnet';
+
+/**
+ * Guard for write commands on mainnet. Non-mainnet networks pass straight
+ * through. On mainnet the caller must either pass `--confirm-mainnet`, confirm
+ * through the injected test seam, or type `confirm` at the prompt. Any other
+ * outcome throws CliValidationError (exit 2) before the command touches the
+ * network or submits a transaction.
+ */
+async function requireMainnetConfirmation(
+  command: 'create-pool' | 'liquidate',
+  networkName: string,
+  options: Record<string, string>,
+  deps: CliDeps
+): Promise<void> {
+  if (networkName !== 'mainnet') return;
+  if (options[MAINNET_CONFIRM_FLAG] === 'true') return;
+
+  if (deps.confirmMainnet) {
+    const confirmed = await deps.confirmMainnet(command, networkName);
+    if (!confirmed) {
+      throw new CliValidationError(
+        `Mainnet ${command} was not confirmed. Pass --confirm-mainnet to confirm.`
+      );
+    }
+    return;
+  }
+
+  if (!process.stdin.isTTY) {
+    throw new CliValidationError(
+      `Refusing to run ${command} on mainnet without confirmation. ` +
+        `Pass --confirm-mainnet (or use --interactive) to confirm.`
+    );
+  }
+
+  const output = jsonMode ? process.stderr : process.stdout;
+  const rl = readline.createInterface({ input: process.stdin, output });
+  let answer = '';
+  try {
+    answer = await new Promise<string>((resolve) => {
+      rl.question(
+        `Mainnet write operation (${command}). Type "confirm" to continue: `,
+        resolve
+      );
+    });
+  } finally {
+    rl.close();
+  }
+
+  if (answer.trim().toLowerCase() !== 'confirm') {
+    throw new CliValidationError(
+      `Mainnet ${command} was not confirmed. Pass --confirm-mainnet to confirm.`
+    );
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -664,6 +785,25 @@ export async function runInteractive(
       return;
     }
 
+    // Mainnet write operations require a second, explicit typed confirmation.
+    if (options['network'] === 'mainnet') {
+      const mainnetConfirm = await prompt(
+        rl,
+        'MAINNET write operation — type "confirm" to continue',
+        {
+          description: 'This will submit a real transaction on Stellar mainnet',
+          validate: (value) =>
+            value === 'confirm' ? null : 'Type "confirm" exactly to run on mainnet',
+        }
+      );
+      if (mainnetConfirm !== 'confirm') {
+        console.log('\nOperation cancelled.');
+        closeIfOwned();
+        return;
+      }
+      options[MAINNET_CONFIRM_FLAG] = 'true';
+    }
+
     // Convert options map back to flat arg array for the existing runners
     const argArray = Object.entries(options).flatMap(([k, v]) =>
       v === 'true' ? [`--${k}`] : [`--${k}`, v]
@@ -712,6 +852,7 @@ async function runCreatePool(
   const secret = options['secret'];
   const networkName = options['network'] || 'testnet';
   const slippageStr = options['slippage'] || '0.01';
+  const dryRun = options['dry-run'] === 'true';
 
   if (validators.positiveNumber(amountA) || validators.positiveNumber(amountB)) {
     throw new CliValidationError('Amounts must be positive numbers');
@@ -753,6 +894,8 @@ async function runCreatePool(
 
   const assetA = parseAsset(assetAStr);
   const assetB = parseAsset(assetBStr);
+
+  await requireMainnetConfirmation('create-pool', networkName, options, deps);
 
   // Sort assets lexicographically
   let sortedAssetA = assetA;
@@ -857,6 +1000,23 @@ async function runCreatePool(
 
   txBuilder.setTimeout(30);
   const tx = txBuilder.build();
+
+  if (dryRun) {
+    logInfo(
+      `(dry run) Transaction with ${operationsAdded} operations was built but not signed or submitted.`
+    );
+    return {
+      ok: true,
+      command: 'create-pool',
+      network: networkName,
+      hash: null,
+      ledger: null,
+      skipped: true,
+      dryRun: true,
+      poolId,
+    };
+  }
+
   tx.sign(depositorKeypair);
 
   logInfo(`Submitting transaction with ${operationsAdded} operations to network...`);
@@ -885,7 +1045,8 @@ async function runCreatePool(
 // ─────────────────────────────────────────────────────────────────────────────
 
 async function runLiquidate(
-  args: string[]
+  args: string[],
+  deps: CliDeps = {}
 ): Promise<TransactionIdentifierOutput | undefined> {
   if (args.includes('--help') || args.includes('-h')) {
     printLiquidateHelp();
@@ -908,6 +1069,7 @@ async function runLiquidate(
   const evidenceHash = options['evidence-hash'];
   const networkName = options['network'] || 'testnet';
   const force = options['force'] === 'true';
+  const dryRun = options['dry-run'] === 'true';
 
   if (validators.contractAddress(assetId)) {
     throw new CliValidationError(`Invalid --asset-id: ${validators.contractAddress(assetId)}`);
@@ -939,6 +1101,8 @@ async function runLiquidate(
   logInfo(`Asset ID: ${assetId}`);
   logInfo(`Custody Validator: ${custodyValidatorId}`);
 
+  await requireMainnetConfirmation('liquidate', networkName, options, deps);
+
   // Instantiate CustodyClient
   const custodyClient = new CustodyClient(
     custodyValidatorId,
@@ -962,6 +1126,7 @@ async function runLiquidate(
           hash: null,
           ledger: null,
           skipped: true,
+          ...(dryRun ? { dryRun: true } : {}),
           assetId,
           custodyValidator: custodyValidatorId,
         };
@@ -989,6 +1154,21 @@ async function runLiquidate(
     }
   } else {
     logInfo('⚡ --force flag set. Skipping collateralization check...');
+  }
+
+  if (dryRun) {
+    logInfo('\n(dry run) Would trigger insurance claim; no transaction was submitted.');
+    return {
+      ok: true,
+      command: 'liquidate',
+      network: networkName,
+      hash: null,
+      ledger: null,
+      skipped: true,
+      dryRun: true,
+      assetId,
+      custodyValidator: custodyValidatorId,
+    };
   }
 
   // Trigger the insurance claim / liquidation
@@ -1155,6 +1335,7 @@ Options:
   --network <network>    Stellar network: testnet, mainnet, futurenet, standalone (default: testnet)
   --env-file <file>      Read KEY=VALUE lines from this file (e.g. .env.testnet)
   --addresses <file>     Read addresses from this .env or JSON file (alias of --env-file)
+  --json                 Emit one JSON object with the verification report
   --help, -h             Show this help message
 
 Without --env-file/--addresses, addresses are read from process.env:
@@ -1164,7 +1345,9 @@ Without --env-file/--addresses, addresses are read from process.env:
 `);
 }
 
-async function runVerifyContracts(args: string[]): Promise<VerifyContractsResult | undefined> {
+async function runVerifyContracts(
+  args: string[]
+): Promise<VerifyContractsOutput | undefined> {
   if (args.includes('--help') || args.includes('-h')) {
     printVerifyContractsHelp();
     return undefined;
@@ -1201,26 +1384,30 @@ async function runVerifyContracts(args: string[]): Promise<VerifyContractsResult
 
   const result = verifyConfiguredContractAddresses(entries, networkName, source);
 
-  console.log(`\nContract address verification (${result.network})`);
-  console.log(`Source: ${result.source}\n`);
-  for (const check of result.contracts) {
-    if (check.valid) {
-      console.log(`  ✅ ${check.contract} (${check.envVar}): ${check.address}`);
-    } else {
-      console.log(`  ❌ ${check.contract} (${check.envVar}): ${check.address ?? 'missing'} — ${check.error}`);
+  if (!jsonMode) {
+    console.log(`\nContract address verification (${result.network})`);
+    console.log(`Source: ${result.source}\n`);
+    for (const check of result.contracts) {
+      if (check.valid) {
+        console.log(`  ✅ ${check.contract} (${check.envVar}): ${check.address}`);
+      } else {
+        console.log(`  ❌ ${check.contract} (${check.envVar}): ${check.address ?? 'missing'} — ${check.error}`);
+      }
     }
   }
 
   const invalidCount = result.contracts.filter((c) => !c.valid).length;
   if (!result.valid) {
-    console.log('');
+    if (!jsonMode) console.log('');
     throw new CliValidationError(
       `${invalidCount} of ${result.contracts.length} configured contract address(es) are missing or invalid`
     );
   }
 
-  console.log(`\n✅ All ${result.contracts.length} configured contract addresses are valid.`);
-  return result;
+  if (!jsonMode) {
+    console.log(`\n✅ All ${result.contracts.length} configured contract addresses are valid.`);
+  }
+  return { ok: true, command: 'verify-contracts', ...result };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1263,17 +1450,20 @@ export async function runCli(
 
   try {
     let txResult: TransactionIdentifierOutput | undefined;
+    let readResult: GenerateTypesOutput | VerifyContractsOutput | undefined;
 
     if (command === 'create-pool') {
       jsonMode = wantsJson;
       txResult = await runCreatePool(commandArgs, deps);
     } else if (command === 'liquidate') {
       jsonMode = wantsJson;
-      txResult = await runLiquidate(commandArgs);
+      txResult = await runLiquidate(commandArgs, deps);
     } else if (command === 'generate-types') {
-      await runGenerateTypes(commandArgs);
+      jsonMode = wantsJson;
+      readResult = await runGenerateTypes(commandArgs);
     } else if (command === 'verify-contracts') {
-      await runVerifyContracts(commandArgs);
+      jsonMode = wantsJson;
+      readResult = await runVerifyContracts(commandArgs);
     } else {
       if (!wantsJson) printHelp();
       throw new CliValidationError(`Unknown command: "${command}".`);
@@ -1281,6 +1471,8 @@ export async function runCli(
 
     if (wantsJson && txResult) {
       console.log(JSON.stringify(txResult));
+    } else if (wantsJson && readResult) {
+      console.log(JSON.stringify(readResult));
     }
     return 0;
   } catch (error) {

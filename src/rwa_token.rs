@@ -40,6 +40,10 @@ pub enum RWATokenError {
     MetadataLimitExceeded = 20,
     MetadataKeyImmutable = 21,
     MetadataValueTooLong = 22,
+    MetadataLimitExceeded = 19,
+    MetadataKeyImmutable = 20,
+    MetadataValueTooLong = 21,
+    InsufficientAllowance = 22,
 }
 
 #[contracttype]

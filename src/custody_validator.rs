@@ -1950,58 +1950,112 @@ impl CustodyValidator {
                 panic_with_error!(&env, CustodyError::ConfigNotFound);
             });
 
+    /// Issue #364: classify why a custody proof is rejected. Returns `None`
+    /// when every check passes.
+    fn proof_rejection_reason(
+        env: &Env,
+        config: &ValidationConfig,
+        proof: &CustodyProof,
+    ) -> Option<Symbol> {
         let registered_assets: Map<Address, AssetRegistration> = env
             .storage()
             .instance()
-            .get(&Symbol::new(&env, "registered_assets"))
-            .unwrap_or(Map::new(&env));
+            .get(&Symbol::new(env, "registered_assets"))
+            .unwrap_or(Map::new(env));
 
         if registered_assets.get(proof.asset_address.clone()).is_none() {
-            return false;
+            return Some(Symbol::new(env, "asset_not_registered"));
         }
 
         let oracles: Map<Address, OracleInfo> = env
             .storage()
             .instance()
-            .get(&Symbol::new(&env, "oracles"))
-            .unwrap_or(Map::new(&env));
+            .get(&Symbol::new(env, "oracles"))
+            .unwrap_or(Map::new(env));
 
         match oracles.get(proof.custody_provider.clone()) {
             Some(oracle_info) => {
                 if oracle_info.reputation_score < config.min_oracle_reputation {
-                    return false;
+                    return Some(Symbol::new(env, "oracle_reputation_too_low"));
                 }
                 if !oracle_info.is_active {
-                    return false;
+                    return Some(Symbol::new(env, "oracle_inactive"));
                 }
             }
-            None => return false,
+            None => return Some(Symbol::new(env, "oracle_not_found")),
         }
 
         let current_time = env.ledger().timestamp();
-        if current_time - proof.verification_timestamp > config.max_proof_age {
-            return false;
+        if proof.verification_timestamp > current_time {
+            return Some(Symbol::new(env, "proof_timestamp_in_future"));
         }
-
+        if current_time.saturating_sub(proof.verification_timestamp) > config.max_proof_age {
+            return Some(Symbol::new(env, "stale_proof"));
+        }
         if current_time > proof.expiry_timestamp {
-            return false;
+            return Some(Symbol::new(env, "proof_expired"));
         }
-
         if config.insurance_required && proof.insurance_coverage < config.min_insurance_coverage {
-            return false;
+            return Some(Symbol::new(env, "insurance_insufficient"));
         }
-
-        if config.audit_required && proof.audit_report_hash == BytesN::from_array(&env, &[0; 32]) {
-            return false;
+        if config.audit_required && proof.audit_report_hash == BytesN::from_array(env, &[0; 32]) {
+            return Some(Symbol::new(env, "audit_missing"));
         }
-
         if config.multi_oracle_required
             && !Self::verify_oracle_signatures(env.clone(), proof.clone())
         {
-            return false;
+            return Some(Symbol::new(env, "oracle_consensus_not_met"));
         }
 
-        true
+        None
+    }
+
+    /// Validate a custody proof and publish the outcome.
+    ///
+    /// Emits `custody_proof_accepted` when the proof passes every configured
+    /// check, or `custody_proof_rejected` with a machine-readable reason code
+    /// when it does not. Returns the same boolean result as before, so callers
+    /// can keep using the return value.
+    pub fn validate_proof(env: Env, proof: CustodyProof) -> bool {
+        let config: ValidationConfig = env
+            .storage()
+            .instance()
+            .get(&Symbol::new(&env, "config"))
+            .unwrap_or_else(|| {
+                panic_with_error!(&env, CustodyError::ConfigNotFound);
+            });
+
+        match Self::proof_rejection_reason(&env, &config, &proof) {
+            None => {
+                env.events().publish(
+                    (
+                        Symbol::new(&env, "custody_proof_accepted"),
+                        proof.asset_address.clone(),
+                    ),
+                    (
+                        proof.proof_id,
+                        proof.custody_provider.clone(),
+                        env.ledger().timestamp(),
+                    ),
+                );
+                true
+            }
+            Some(reason) => {
+                env.events().publish(
+                    (
+                        Symbol::new(&env, "custody_proof_rejected"),
+                        proof.asset_address.clone(),
+                    ),
+                    (
+                        proof.proof_id,
+                        proof.custody_provider.clone(),
+                        reason,
+                        env.ledger().timestamp(),
+                    ),
+                );
+                false
+            }
+        }
     }
 
     fn verify_oracle_signatures(env: Env, proof: CustodyProof) -> bool {
@@ -2012,6 +2066,11 @@ impl CustodyValidator {
             .unwrap_or_else(|| {
                 panic_with_error!(&env, CustodyError::ConfigNotFound);
             });
+
+        // Fail closed if no configured oracles are currently active.
+        if Self::count_active_oracles(&env) == 0 {
+            return false;
+        }
 
         let valid_signatures = proof.oracle_signatures.len();
         let total_signatures = proof.oracle_signatures.len();
