@@ -1,3 +1,36 @@
+//! Secondary market order book for RWA tokens.
+//!
+//! # Order matching
+//!
+//! Resting limit orders are indexed in a price-time-priority book: bids sort
+//! by price descending and asks by price ascending, with earlier orders first
+//! at the same price. `match_best_order`, `place_market_order` and the scan
+//! helper `best_opposing_order` all apply the same ranking. A taker matches
+//! resting orders on the opposite side; self-trades are skipped and rejected.
+//! Partial fills update `filled_amount`; a fully filled order becomes inactive
+//! and is removed from the book.
+//!
+//! # Cancellation
+//!
+//! `cancel_order` requires the original maker's authorisation. It refunds the
+//! unfilled remainder of the order's escrow, marks the order inactive and
+//! removes it from the book. Expired orders are refunded and removed by
+//! `auto_prune_expired_orders`, which runs on order placement, fills and the
+//! public `prune_expired_orders` entry point.
+//!
+//! # Reserve accounting
+//!
+//! Every active order is fully collateralised in escrow on the contract:
+//! - a buy order reserves `amount * price` of the base currency;
+//! - a sell order reserves `amount` of the RWA token.
+//!
+//! Fills release only the filled portion. In `settle_fill`, a filled buy order
+//! pays the seller from escrow and sends fees to the fee recipient; a filled
+//! sell order releases the seller's escrowed tokens and forwards the buyer's
+//! payment. The remainder stays reserved until the order is filled, cancelled
+//! or expired, when it is returned exactly once. Therefore the contract's
+//! balance covers the sum of all active order reserves at all times.
+
 use soroban_sdk::{
     contract, contracterror, contractimpl, contracttype, log, panic_with_error, token::TokenClient,
     Address, Env, Map, Symbol, Vec,
@@ -399,6 +432,12 @@ impl SecondaryMarket {
             .set(&Symbol::new(&env, "admin"), &new_admin);
     }
 
+    /// Place a resting limit order and escrow the full order value.
+    ///
+    /// A buy order transfers `amount * price` of the base currency from the
+    /// maker into the contract; a sell order transfers `amount` RWA tokens.
+    /// The order is added to the price-time book and remains reserved until
+    /// filled, cancelled or expired. Returns the new order id.
     // ── Issue #356: listing and per-market trading status ──────────────────
 
     /// List `token_address` for trading with `Active` status (admin only).
@@ -609,6 +648,12 @@ impl SecondaryMarket {
         count
     }
 
+    /// Fill (partially or fully) an active resting order.
+    ///
+    /// The taker must authorise the call. Rejects expired or inactive orders,
+    /// self-trades, paused/halted markets and fills below `min_fill`. The
+    /// filled portion is settled against the maker's escrow and the order is
+    /// updated in the book; the unfilled remainder stays reserved.
     pub fn fill_order(env: Env, taker: Address, order_id: u64, fill_amount: i128) {
         taker.require_auth();
 
@@ -675,6 +720,12 @@ impl SecondaryMarket {
     /// order (issue #140 refactor: shared by `fill_order` and
     /// `place_market_order`). Assumes all auth / limit / state checks have
     /// already been performed by the caller.
+    ///
+    /// Reserve accounting: the maker's escrow was funded for the full order
+    /// amount. This function releases exactly the portion belonging to this
+    /// fill. A buy maker's escrow pays the seller's proceeds and fees; a sell
+    /// maker releases the matching RWA tokens while the buyer pays the maker
+    /// and the fee recipient. Any unfilled remainder stays escrowed.
     fn settle_fill(
         env: &Env,
         taker: &Address,
@@ -1539,6 +1590,13 @@ impl SecondaryMarket {
         filled_total
     }
 
+    /// Cancel an active order and refund its unfilled reserve.
+    ///
+    /// Only the original maker may cancel. A buy order refunds
+    /// `(amount - filled_amount) * price` of base currency; a sell order
+    /// refunds the same number of RWA tokens. The order is marked inactive,
+    /// removed from the book and emits `order_cancelled`. A fully filled or
+    /// inactive order cannot be cancelled.
     pub fn cancel_order(env: Env, maker: Address, order_id: u64) {
         maker.require_auth();
 
@@ -1596,6 +1654,12 @@ impl SecondaryMarket {
         Self::auto_prune_expired_orders(&env);
     }
 
+    /// Refund and remove every active order whose `expires_at` has passed.
+    ///
+    /// Expired buy orders return the unfilled base-currency reserve to the
+    /// maker; expired sell orders return the unfilled RWA tokens. The order is
+    /// then marked inactive and removed from the book. Each reserve is refunded
+    /// once because the order is deactivated in the same pass.
     fn auto_prune_expired_orders(env: &Env) {
         let count: u64 = env
             .storage()
@@ -2318,6 +2382,11 @@ impl SecondaryMarket {
 
     /// Match an incoming `taker_side` order against the best-priced resting
     /// order on the opposite side and fill it completely.
+    ///
+    /// Matching uses price-time priority through the sorted book: a buyer
+    /// matches the best (lowest-priced) ask and a seller matches the best
+    /// (highest-priced) bid. Filling delegates to `fill_order`, which performs
+    /// authorisation, validation and reserve settlement.
     ///
     /// Returns the id of the order that was filled. Panics with
     /// `InsufficientLiquidity` when the opposite side of the book is empty.

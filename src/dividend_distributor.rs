@@ -58,6 +58,15 @@ pub enum DividendError {
     // Issue #125: dividend reinvestment errors.
     MarketNotConfigured = 25,
     ReinvestmentFailed = 26,
+    FeeRateNegative = 27,
+    FeeRateTooHigh = 28,
+}
+
+/// Issue #133: category of a dividend distribution.
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord)]
+pub enum DistributionCategory {
+    Regular,
     // Issue #136: fee rate cap errors.
     FeeRateTooHigh = 27,
     FeeRateNegative = 28,
@@ -100,6 +109,7 @@ pub struct DividendDistribution {
     pub start_time: u64,
     /// Issue #126: accrual period end (= claim_deadline).
     pub end_time: u64,
+    /// Issue #133: distribution category.
 
     /// Issue #133: distribution category for grouping/filtering.
     pub category: DistributionCategory,
@@ -643,6 +653,8 @@ impl DividendDistributor {
         // Issue #126: record start/end times for time-weighted calculations.
         let start_time = now;
         let end_time = claim_deadline;
+        let currency_token_address =
+            Self::get_currency_token_address(env.clone(), currency.clone());
 
         let currency_token_address =
             Self::get_currency_token_address(env.clone(), currency.clone());
@@ -679,8 +691,6 @@ impl DividendDistributor {
             .instance()
             .set(&Symbol::new(&env, "distribution_count"), &distribution_id);
 
-        let currency_token_address =
-            Self::get_currency_token_address(env.clone(), currency.clone());
         let currency_client = TokenClient::new(&env, &currency_token_address);
 
         currency_client.transfer(&auth, &env.current_contract_address(), &amount);

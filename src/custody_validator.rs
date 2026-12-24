@@ -86,6 +86,9 @@ pub enum CustodyError {
     StaleSatelliteImage = 44,
     CoordinateMismatch = 45,
     InvalidSatelliteProof = 46,
+    // Issue #358: explicit attestation revocation.
+    AttestationAlreadyRevoked = 47,
+    InvalidRevocationReason = 48,
 }
 
 #[contracttype]
@@ -288,6 +291,17 @@ pub struct CustodianMetrics {
     pub methods_possible: u64,
 }
 
+/// Issue #358: auditable record of an explicit attestation revocation.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RevocationRecord {
+    pub attestation_id: u64,
+    /// Machine-readable reason code for the revocation.
+    pub reason: Symbol,
+    pub revoked_by: Address,
+    pub revoked_at: u64,
+}
+
 /// Issue #169: geographic footprint of an asset in microdegrees.
 #[contracttype]
 #[derive(Clone)]
@@ -472,6 +486,11 @@ impl CustodyValidator {
             &Symbol::new(&env, "disputes"),
             &Map::<u64, DisputeRecord>::new(&env),
         );
+        // Issue #358: explicit revocation records keyed by attestation id.
+        env.storage().instance().set(
+            &Symbol::new(&env, "revocations"),
+            &Map::<u64, RevocationRecord>::new(&env),
+        );
         env.storage().instance().set(
             &Symbol::new(&env, "oracles"),
             &Map::<Address, OracleInfo>::new(&env),
@@ -511,6 +530,11 @@ impl CustodyValidator {
                 timeliness: 25,
                 thoroughness: 25,
             },
+        );
+        // Issue #360: default oracle freshness window for new attestations.
+        env.storage().instance().set(
+            &Symbol::new(&env, "oracle_freshness_window"),
+            &DEFAULT_ORACLE_FRESHNESS_WINDOW,
         );
     }
 
@@ -1080,7 +1104,11 @@ impl CustodyValidator {
             .ok_or(CustodyError::DisputeNotFound)
             .unwrap();
 
-        if dispute.status != Symbol::new(&env, "pending") {
+        // Issue #359: a dispute may be resolved from either the initial
+        // pending state or the under_review state.
+        if dispute.status != Symbol::new(&env, "pending")
+            && dispute.status != Symbol::new(&env, "under_review")
+        {
             panic_with_error!(&env, CustodyError::InvalidDisputeStatus);
         }
 
@@ -1176,6 +1204,16 @@ impl CustodyValidator {
 
         if attestation.value < 0 {
             panic_with_error!(&env, CustodyError::InvalidParameters);
+        }
+
+        // Issue #360: reject new attestations whose oracle timestamp is in the
+        // future or older than the configured freshness window.
+        let now = env.ledger().timestamp();
+        let freshness_window = Self::read_oracle_freshness_window(&env);
+        if attestation.timestamp > now
+            || now.saturating_sub(attestation.timestamp) > freshness_window
+        {
+            panic_with_error!(&env, CustodyError::StaleData);
         }
 
         // Issue #162: a custodian may only attest for the asset types it has
@@ -1584,16 +1622,12 @@ impl CustodyValidator {
         bond_amount: i128,
         evidence_hash: BytesN<32>,
     ) -> u64 {
+        // Issue #359: the challenger must authorise the dispute and bond.
+        challenger.require_auth();
         Self::check_version(&env);
 
-        let attestations: Map<u64, CustodyAttestation> = env
-            .storage()
-            .instance()
-            .get(&Symbol::new(&env, "attestations"))
-            .unwrap_or(Map::new(&env));
-
         let attestation = Self::read_attestation(&env, &attestation_id)
-            .ok_or(CustodyError::DisputeNotFound)
+            .ok_or(CustodyError::AttestationNotFound)
             .unwrap();
 
         let custodian_info = Self::read_custodian(&env, &attestation.custodian)
@@ -1678,6 +1712,243 @@ impl CustodyValidator {
 
         dispute_id
     }
+
+    // ── Issue #359: dispute lifecycle ────────────────────────────────────
+
+    /// Move a pending dispute into the `under_review` state. Admin-only.
+    /// Rejects anything except a `pending` dispute.
+    pub fn begin_dispute_review(env: Env, auth: Address, dispute_id: u64) {
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&Symbol::new(&env, "admin"))
+            .unwrap_or_else(|| {
+                panic_with_error!(&env, CustodyError::NotInitialized);
+            });
+
+        assert_admin(&env, &auth, &admin);
+        Self::check_version(&env);
+
+        let mut disputes: Map<u64, DisputeRecord> = env
+            .storage()
+            .instance()
+            .get(&Symbol::new(&env, "disputes"))
+            .unwrap_or(Map::new(&env));
+
+        let mut dispute = disputes
+            .get(dispute_id)
+            .ok_or(CustodyError::DisputeNotFound)
+            .unwrap();
+
+        if dispute.status != Symbol::new(&env, "pending") {
+            panic_with_error!(&env, CustodyError::InvalidDisputeStatus);
+        }
+
+        dispute.status = Symbol::new(&env, "under_review");
+        disputes.set(dispute_id, dispute.clone());
+        env.storage()
+            .instance()
+            .set(&Symbol::new(&env, "disputes"), &disputes);
+
+        let asset_id = Self::read_attestation(&env, &dispute.attestation_id)
+            .map(|attestation| attestation.asset_id)
+            .unwrap_or_else(|| dispute.custodian.clone());
+        Self::append_audit_event(
+            &env,
+            &Symbol::new(&env, "dispute_review_started"),
+            &auth,
+            &asset_id,
+            &dispute.evidence_hash,
+        );
+
+        env.events().publish(
+            (Symbol::new(&env, "dispute_review_started"), asset_id),
+            (dispute_id, auth, env.ledger().timestamp()),
+        );
+    }
+
+    /// Withdraw a dispute before it is resolved. Only the original challenger
+    /// may withdraw, and only while the dispute is `pending` or `under_review`.
+    /// The challenger's bond is marked as returned.
+    pub fn withdraw_dispute(env: Env, challenger: Address, dispute_id: u64) {
+        challenger.require_auth();
+        Self::check_version(&env);
+
+        let mut disputes: Map<u64, DisputeRecord> = env
+            .storage()
+            .instance()
+            .get(&Symbol::new(&env, "disputes"))
+            .unwrap_or(Map::new(&env));
+
+        let mut dispute = disputes
+            .get(dispute_id)
+            .ok_or(CustodyError::DisputeNotFound)
+            .unwrap();
+
+        if dispute.challenger != challenger {
+            panic_with_error!(&env, CustodyError::Unauthorized);
+        }
+        if dispute.status != Symbol::new(&env, "pending")
+            && dispute.status != Symbol::new(&env, "under_review")
+        {
+            panic_with_error!(&env, CustodyError::InvalidDisputeStatus);
+        }
+
+        dispute.status = Symbol::new(&env, "withdrawn");
+        dispute.resolved_at = env.ledger().timestamp();
+        dispute.resolution = Symbol::new(&env, "withdrawn");
+        dispute.bond_returned = true;
+        disputes.set(dispute_id, dispute.clone());
+        env.storage()
+            .instance()
+            .set(&Symbol::new(&env, "disputes"), &disputes);
+
+        let asset_id = Self::read_attestation(&env, &dispute.attestation_id)
+            .map(|attestation| attestation.asset_id)
+            .unwrap_or_else(|| dispute.custodian.clone());
+        Self::append_audit_event(
+            &env,
+            &Symbol::new(&env, "dispute_withdrawn"),
+            &challenger,
+            &asset_id,
+            &dispute.evidence_hash,
+        );
+
+        env.events().publish(
+            (Symbol::new(&env, "dispute_withdrawn"), asset_id),
+            (dispute_id, challenger, env.ledger().timestamp()),
+        );
+    }
+
+    fn read_oracle_freshness_window(env: &Env) -> u64 {
+        env.storage()
+            .instance()
+            .get(&Symbol::new(env, "oracle_freshness_window"))
+            .unwrap_or(DEFAULT_ORACLE_FRESHNESS_WINDOW)
+    }
+
+    /// Issue #360: update the maximum accepted age (in seconds) of an oracle
+    /// attestation timestamp for new attestations. Admin-only.
+    pub fn set_oracle_freshness_window(env: Env, auth: Address, window_seconds: u64) {
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&Symbol::new(&env, "admin"))
+            .unwrap_or_else(|| {
+                panic_with_error!(&env, CustodyError::NotInitialized);
+            });
+
+        assert_admin(&env, &auth, &admin);
+        Self::check_version(&env);
+
+        if window_seconds == 0 {
+            panic_with_error!(&env, CustodyError::InvalidParameters);
+        }
+
+        env.storage().instance().set(
+            &Symbol::new(&env, "oracle_freshness_window"),
+            &window_seconds,
+        );
+    }
+
+    /// Issue #360: current maximum accepted age for oracle attestation data.
+    pub fn get_oracle_freshness_window(env: Env) -> u64 {
+        Self::read_oracle_freshness_window(&env)
+    }
+
+    // ── Issue #358: explicit attestation revocation ──────────────────────
+
+    /// Revoke a valid attestation with an auditable reason code. Admin-only.
+    /// Rejects unknown attestations, empty reasons and repeated revocations.
+    pub fn revoke_attestation(
+        env: Env,
+        auth: Address,
+        attestation_id: u64,
+        reason: Symbol,
+    ) -> RevocationRecord {
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&Symbol::new(&env, "admin"))
+            .unwrap_or_else(|| {
+                panic_with_error!(&env, CustodyError::NotInitialized);
+            });
+
+        assert_admin(&env, &auth, &admin);
+        Self::check_version(&env);
+
+        if reason == Symbol::new(&env, "") {
+            panic_with_error!(&env, CustodyError::InvalidRevocationReason);
+        }
+
+        let mut revocations: Map<u64, RevocationRecord> = env
+            .storage()
+            .instance()
+            .get(&Symbol::new(&env, "revocations"))
+            .unwrap_or_else(|| Map::new(&env));
+        if revocations.contains_key(attestation_id) {
+            panic_with_error!(&env, CustodyError::AttestationAlreadyRevoked);
+        }
+
+        let mut attestation = Self::read_attestation(&env, &attestation_id)
+            .unwrap_or_else(|| panic_with_error!(&env, CustodyError::AttestationNotFound));
+        if !attestation.is_valid {
+            panic_with_error!(&env, CustodyError::InvalidAttestation);
+        }
+
+        let now = env.ledger().timestamp();
+        let record = RevocationRecord {
+            attestation_id,
+            reason: reason.clone(),
+            revoked_by: auth.clone(),
+            revoked_at: now,
+        };
+
+        attestation.is_valid = false;
+        Self::write_attestation(&env, &attestation_id, &attestation);
+
+        revocations.set(attestation_id, record.clone());
+        env.storage()
+            .instance()
+            .set(&Symbol::new(&env, "revocations"), &revocations);
+
+        Self::append_audit_event(
+            &env,
+            &Symbol::new(&env, "revoked"),
+            &auth,
+            &attestation.asset_id,
+            &attestation.proof_hash,
+        );
+
+        env.events().publish(
+            (
+                Symbol::new(&env, "attestation_revoked"),
+                attestation.asset_id.clone(),
+            ),
+            (attestation_id, auth, reason, now),
+        );
+
+        record
+    }
+
+    /// Return the revocation record for an attestation, if it was revoked.
+    pub fn get_revocation(env: Env, attestation_id: u64) -> Option<RevocationRecord> {
+        let revocations: Map<u64, RevocationRecord> = env
+            .storage()
+            .instance()
+            .get(&Symbol::new(&env, "revocations"))
+            .unwrap_or_else(|| Map::new(&env));
+        revocations.get(attestation_id)
+    }
+
+    pub fn validate_proof(env: Env, proof: CustodyProof) -> bool {
+        let config: ValidationConfig = env
+            .storage()
+            .instance()
+            .get(&Symbol::new(&env, "config"))
+            .unwrap_or_else(|| {
+                panic_with_error!(&env, CustodyError::ConfigNotFound);
+            });
 
     /// Issue #364: classify why a custody proof is rejected. Returns `None`
     /// when every check passes.
@@ -2487,6 +2758,10 @@ impl CustodyValidator {
 
 /// Default maximum age of an oracle price before it is considered stale.
 pub const PRICE_ORACLE_MAX_AGE_SECONDS: u64 = 3600;
+
+/// Issue #360: default maximum age of an oracle attestation timestamp for
+/// newly submitted attestations (24 hours). Admin-configurable at runtime.
+pub const DEFAULT_ORACLE_FRESHNESS_WINDOW: u64 = 86400;
 
 /// True when `timestamp` is no older than `max_age_seconds` relative to `now`.
 /// A timestamp in the future is never considered fresh.

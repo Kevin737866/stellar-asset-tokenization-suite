@@ -10,6 +10,8 @@ use crate::{
     compliance_registry::{ComplianceRegistry, ComplianceRegistryClient},
     dividend_distributor::{
         BoostConfig, DistributionCategory, DividendConfig, DividendDistributor,
+        DividendDistributorClient, DividendError, DEFAULT_MIN_CLAIM_WINDOW, BOOST_TIER_30D,
+        BOOST_TIER_365D,
         DividendDistributorClient, DividendError, BOOST_TIER_30D, BOOST_TIER_365D,
         DEFAULT_MIN_CLAIM_WINDOW,
     },
