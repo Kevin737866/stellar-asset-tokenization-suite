@@ -12,7 +12,7 @@ use crate::{
     },
     compliance_registry::{ComplianceRegistry, ComplianceRegistryClient, KYCStatus},
     custody_validator::{CustodyAttestation, CustodyValidator, CustodyValidatorClient},
-    dividend_distributor::{DividendDistributor, DividendDistributorClient},
+    dividend_distributor::{DistributionCategory, DividendDistributor, DividendDistributorClient},
     rwa_token::{RWAToken, RWATokenClient},
     secondary_market::{SecondaryMarket, SecondaryMarketClient},
 };
@@ -267,6 +267,7 @@ fn test_complete_asset_lifecycle() {
         &(t.env.ledger().timestamp() + 86400 * 30),
         &crate::dividend_distributor::DistributionCategory::Regular,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
 
     assert_eq!(distribution_id, 1);
@@ -833,6 +834,7 @@ fn test_full_workflow_end_to_end() {
         &(t.env.ledger().timestamp() + 86400 * 30),
         &crate::dividend_distributor::DistributionCategory::Regular,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
 
     // Step 6: Users claim dividends
@@ -985,6 +987,7 @@ fn test_unauthorized_access_rejection() {
             &(t.env.ledger().timestamp() + 86400),
             &crate::dividend_distributor::DistributionCategory::Regular,
             &Map::new(&t.env),
+            &DistributionCategory::Regular,
         );
     }));
     assert!(
@@ -1037,6 +1040,7 @@ fn test_deploy_kyc_dividend_custody_workflow() {
         &(t.env.ledger().timestamp() + 86400 * 30),
         &crate::dividend_distributor::DistributionCategory::Regular,
         &Map::new(&t.env),
+        &DistributionCategory::Regular,
     );
 
     // Step 5: Claim dividend

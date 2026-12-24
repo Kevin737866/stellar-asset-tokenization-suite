@@ -196,6 +196,7 @@ export class HorizonError extends RWASDKError {
 export const ERROR_DESCRIPTIONS: Record<ErrorCode, string> = {
   [ErrorCode.NETWORK_ERROR]: 'A network connectivity error occurred',
   [ErrorCode.TIMEOUT]: 'The request timed out',
+  [ErrorCode.REQUEST_ABORTED]: 'The request was aborted',
   [ErrorCode.TRANSACTION_FAILED]: 'The blockchain transaction failed',
   [ErrorCode.CONTRACT_ERROR]: 'A smart contract error occurred',
   [ErrorCode.INSUFFICIENT_BALANCE]: 'The account has insufficient balance',
@@ -317,8 +318,14 @@ export const ERROR_DESCRIPTIONS: Record<ErrorCode, string> = {
   [ErrorCode.TX_BAD_SEQ]: 'The transaction sequence number is incorrect',
   [ErrorCode.TX_MEMO_TOO_LONG]: 'The transaction memo is too long',
 
-  // Simulation errors (Issue #208)
+  // Simulation errors (Issue #208, Issue #394)
   [ErrorCode.SIMULATION_FAILED]: 'Transaction simulation failed',
+  [ErrorCode.SIMULATION_NO_RESULT]: 'Transaction simulation returned no result',
+  [ErrorCode.SIMULATION_CONTRACT_ERROR]: 'Smart contract rejected the simulated transaction',
+  [ErrorCode.SIMULATION_HOST_ERROR]: 'Soroban host trapped or failed during simulation',
+  [ErrorCode.SIMULATION_AUTH_ERROR]: 'Authorization failed during transaction simulation',
+  [ErrorCode.SIMULATION_RESOURCE_LIMIT]: 'Simulated transaction exceeded Soroban resource limits',
+  [ErrorCode.SIMULATION_INVALID_TX]: 'Transaction could not be decoded or validated for simulation',
 
   // Batch transaction errors
   [ErrorCode.BATCH_EMPTY]: 'The batch contains no operations',
@@ -332,6 +339,7 @@ export const ERROR_DESCRIPTIONS: Record<ErrorCode, string> = {
 export const SUGGESTED_ACTIONS: Record<ErrorCode, string> = {
   [ErrorCode.NETWORK_ERROR]: 'Check your internet connection and try again.',
   [ErrorCode.TIMEOUT]: 'The request took too long. Try again or reduce the request size.',
+  [ErrorCode.REQUEST_ABORTED]: 'The request was aborted by the caller. Start it again if it is still needed.',
   [ErrorCode.TRANSACTION_FAILED]: 'Verify the transaction details and try again.',
   [ErrorCode.CONTRACT_ERROR]: 'Contact support if this persists.',
   [ErrorCode.INSUFFICIENT_BALANCE]: 'Check your account balance and fund it if needed.',
@@ -455,6 +463,12 @@ export const SUGGESTED_ACTIONS: Record<ErrorCode, string> = {
 
   // Simulation errors
   [ErrorCode.SIMULATION_FAILED]: 'Review the transaction before resubmitting.',
+  [ErrorCode.SIMULATION_NO_RESULT]: 'Retry simulation or verify the Soroban RPC endpoint is healthy.',
+  [ErrorCode.SIMULATION_CONTRACT_ERROR]: 'Inspect the contract error code and verify the call arguments and state.',
+  [ErrorCode.SIMULATION_HOST_ERROR]: 'Check the contract invocation, storage entries, and host error details.',
+  [ErrorCode.SIMULATION_AUTH_ERROR]: 'Ensure all required signers and authorization entries are present and valid.',
+  [ErrorCode.SIMULATION_RESOURCE_LIMIT]: 'Reduce transaction complexity or batch size to fit Soroban resource limits.',
+  [ErrorCode.SIMULATION_INVALID_TX]: 'Rebuild the transaction and confirm the XDR and sequence number are valid.',
 
   // Batch transaction errors
   [ErrorCode.BATCH_EMPTY]: 'Add at least one operation via add() before calling build() or submit().',
@@ -828,6 +842,10 @@ export function classifyError(error: unknown): RetryClassification {
       ErrorCode.TX_MALFORMED,
       ErrorCode.OP_UNDERFUNDED,
       ErrorCode.OP_NOT_AUTHORIZED,
+      ErrorCode.SIMULATION_CONTRACT_ERROR,
+      ErrorCode.SIMULATION_AUTH_ERROR,
+      ErrorCode.SIMULATION_RESOURCE_LIMIT,
+      ErrorCode.SIMULATION_INVALID_TX,
     ];
     if (nonRetryable.includes(error.code)) {
       return { retryable: false, reason: `non-retryable error code: ${error.code}` };
@@ -878,7 +896,67 @@ export function classifyError(error: unknown): RetryClassification {
   return { retryable: false, reason: 'unclassified error treated as non-retryable' };
 }
 
-/** Convenience predicate around {@link classifyError}. */
+/**
+ * Classify a Soroban RPC simulation failure message into a stable SDK
+ * {@link ErrorCode} (Issue #394).
+ */
+export function classifySimulationError(errorMessage?: string): ErrorCode {
+  const normalized = (errorMessage ?? '').trim().toLowerCase();
+
+  if (!normalized || normalized.includes('no result')) {
+    return ErrorCode.SIMULATION_NO_RESULT;
+  }
+  if (
+    normalized.includes('error(auth') ||
+    normalized.includes('unauthorized') ||
+    normalized.includes('missing auth') ||
+    normalized.includes('invalid signature') ||
+    normalized.includes('bad auth')
+  ) {
+    return ErrorCode.SIMULATION_AUTH_ERROR;
+  }
+  if (
+    normalized.includes('error(contract') ||
+    normalized.includes('contract error')
+  ) {
+    return ErrorCode.SIMULATION_CONTRACT_ERROR;
+  }
+  if (
+    normalized.includes('budget') ||
+    normalized.includes('resource limit') ||
+    normalized.includes('cpu limit') ||
+    normalized.includes('memory limit') ||
+    normalized.includes('footprint') ||
+    normalized.includes('exceeded') ||
+    normalized.includes('instructions')
+  ) {
+    return ErrorCode.SIMULATION_RESOURCE_LIMIT;
+  }
+  if (
+    normalized.includes('invalid') ||
+    normalized.includes('malformed') ||
+    normalized.includes('bad seq') ||
+    normalized.includes('decode') ||
+    normalized.includes('xdr')
+  ) {
+    return ErrorCode.SIMULATION_INVALID_TX;
+  }
+  if (
+    normalized.includes('hosterror') ||
+    normalized.includes('host error') ||
+    normalized.includes('trap') ||
+    normalized.includes('wasm') ||
+    normalized.includes('unreachable') ||
+    normalized.includes('error(storage') ||
+    normalized.includes('error(value')
+  ) {
+    return ErrorCode.SIMULATION_HOST_ERROR;
+  }
+  return ErrorCode.SIMULATION_FAILED;
+}
+
+/**
+ * Convenience predicate around {@link classifyError}. */
 export function isRetryableError(error: unknown): boolean {
   return classifyError(error).retryable;
 }

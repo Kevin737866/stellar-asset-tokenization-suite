@@ -82,4 +82,4 @@ npm test -- --runInBand ui/src/components/__tests__/dashboardData.test.ts
 The regression tests in
 `ui/src/components/__tests__/dashboardData.test.ts` cover safe number
 parsing, validation (valid / missing / unparseable / negative / boundary
-percentages) and the full state derivation matrix..
+percentages) and the full state derivation matrix...

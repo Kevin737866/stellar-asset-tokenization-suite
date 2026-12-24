@@ -1,14 +1,14 @@
 #![cfg(test)]
 
 use soroban_sdk::{
-    testutils::{Address as _, Ledger as _},
-    Address, BytesN, Env, Map, Symbol, Vec,
+    testutils::{Address as _, Events as _, Ledger as _},
+    Address, BytesN, Env, Map, Symbol, TryIntoVal as _, Vec,
 };
 
 use crate::custody_validator::{
-    Coordinates, CustodyAttestation, CustodyValidator, CustodyValidatorClient,
-    InsuranceIntegration, PerformanceWeights, SatelliteProof, MAX_ITERATIONS,
-    MAX_SATELLITE_IMAGE_AGE,
+    AssetRegistration, Coordinates, CustodyAttestation, CustodyProof, CustodyValidator,
+    CustodyValidatorClient, InsuranceIntegration, PerformanceWeights, SatelliteProof,
+    MAX_ITERATIONS, MAX_SATELLITE_IMAGE_AGE,
 };
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -773,4 +773,465 @@ fn satellite_coordinate_mismatch_rejected() {
     };
     let proof = satellite_proof(&env, &provider, elsewhere, env.ledger().timestamp());
     client.submit_satellite_proof(&custodian, &asset, &proof);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Issue #358: explicit attestation revocation with auditable reason code
+// ═══════════════════════════════════════════════════════════════════════════════
+
+fn submit_real_estate_attestation(
+    env: &Env,
+    client: &CustodyValidatorClient<'static>,
+    admin: &Address,
+    custodian: &Address,
+) -> (u64, Address) {
+    let verification_type = Symbol::new(env, "real_estate");
+    register_custodian(
+        env,
+        client,
+        admin,
+        custodian,
+        Vec::from_array(env, [verification_type.clone()]),
+    );
+    let asset = Address::generate(env);
+    let attestation = make_attestation(env, &asset, custodian, &verification_type, 86400 * 30);
+    let id = client.submit_attestation(&attestation);
+    (id, asset)
+}
+
+#[test]
+fn revoke_attestation_marks_invalid_and_records_reason() {
+    let (env, admin, _oracle, client) = setup();
+    let custodian = Address::generate(&env);
+    let (id, asset) = submit_real_estate_attestation(&env, &client, &admin, &custodian);
+
+    let reason = Symbol::new(&env, "fraud_detected");
+    let record = client.revoke_attestation(&admin, &id, &reason);
+
+    assert_eq!(record.attestation_id, id);
+    assert_eq!(record.reason, reason);
+    assert_eq!(record.revoked_by, admin);
+    assert!(!client.is_attestation_valid(&id));
+
+    let stored = client.get_revocation(&id).unwrap();
+    assert_eq!(stored.reason, reason);
+
+    let trail = client.get_audit_trail(&asset, &0u64, &0u64);
+    let last = trail.get(trail.len() - 1).unwrap();
+    assert_eq!(last.event_type, Symbol::new(&env, "revoked"));
+}
+
+#[test]
+fn get_revocation_returns_none_for_active_attestation() {
+    let (env, admin, _oracle, client) = setup();
+    let custodian = Address::generate(&env);
+    let (id, _asset) = submit_real_estate_attestation(&env, &client, &admin, &custodian);
+    assert!(client.get_revocation(&id).is_none());
+}
+
+#[test]
+#[should_panic]
+fn revoke_attestation_twice_panics() {
+    let (env, admin, _oracle, client) = setup();
+    let custodian = Address::generate(&env);
+    let (id, _asset) = submit_real_estate_attestation(&env, &client, &admin, &custodian);
+
+    let reason = Symbol::new(&env, "fraud");
+    client.revoke_attestation(&admin, &id, &reason);
+    client.revoke_attestation(&admin, &id, &reason);
+}
+
+#[test]
+#[should_panic]
+fn revoke_attestation_by_non_admin_panics() {
+    let (env, admin, _oracle, client) = setup();
+    let custodian = Address::generate(&env);
+    let (id, _asset) = submit_real_estate_attestation(&env, &client, &admin, &custodian);
+    let attacker = Address::generate(&env);
+    client.revoke_attestation(&attacker, &id, &Symbol::new(&env, "fraud"));
+}
+
+#[test]
+#[should_panic]
+fn revoke_attestation_with_empty_reason_panics() {
+    let (env, admin, _oracle, client) = setup();
+    let custodian = Address::generate(&env);
+    let (id, _asset) = submit_real_estate_attestation(&env, &client, &admin, &custodian);
+    client.revoke_attestation(&admin, &id, &Symbol::new(&env, ""));
+}
+
+#[test]
+#[should_panic]
+fn revoke_unknown_attestation_panics() {
+    let (env, admin, _oracle, client) = setup();
+    client.revoke_attestation(&admin, &999u64, &Symbol::new(&env, "fraud"));
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Issue #359: dispute lifecycle for challenged custody proofs
+// ═══════════════════════════════════════════════════════════════════════════════
+
+#[test]
+fn dispute_under_review_can_be_resolved() {
+    let (env, admin, _oracle, client) = setup();
+    let custodian = Address::generate(&env);
+    let (id, _asset) = submit_real_estate_attestation(&env, &client, &admin, &custodian);
+
+    let challenger = Address::generate(&env);
+    let dispute_id = client.dispute_attestation(
+        &id,
+        &challenger,
+        &Symbol::new(&env, "fraud"),
+        &0i128,
+        &BytesN::from_array(&env, &[7u8; 32]),
+    );
+    assert_eq!(
+        client.get_dispute(&dispute_id).status,
+        Symbol::new(&env, "pending")
+    );
+
+    client.begin_dispute_review(&admin, &dispute_id);
+    assert_eq!(
+        client.get_dispute(&dispute_id).status,
+        Symbol::new(&env, "under_review")
+    );
+
+    client.resolve_dispute(
+        &admin,
+        &dispute_id,
+        &Symbol::new(&env, "rejected"),
+        &0i128,
+    );
+    assert_eq!(
+        client.get_dispute(&dispute_id).status,
+        Symbol::new(&env, "resolved_rejected")
+    );
+}
+
+#[test]
+fn withdraw_dispute_returns_bond_and_ends_lifecycle() {
+    let (env, admin, _oracle, client) = setup();
+    let custodian = Address::generate(&env);
+    let (id, asset) = submit_real_estate_attestation(&env, &client, &admin, &custodian);
+
+    let challenger = Address::generate(&env);
+    let dispute_id = client.dispute_attestation(
+        &id,
+        &challenger,
+        &Symbol::new(&env, "fraud"),
+        &0i128,
+        &BytesN::from_array(&env, &[8u8; 32]),
+    );
+
+    client.withdraw_dispute(&challenger, &dispute_id);
+    let dispute = client.get_dispute(&dispute_id);
+    assert_eq!(dispute.status, Symbol::new(&env, "withdrawn"));
+    assert_eq!(dispute.resolution, Symbol::new(&env, "withdrawn"));
+    assert!(dispute.bond_returned);
+
+    let trail = client.get_audit_trail(&asset, &0u64, &0u64);
+    let last = trail.get(trail.len() - 1).unwrap();
+    assert_eq!(last.event_type, Symbol::new(&env, "dispute_withdrawn"));
+}
+
+#[test]
+#[should_panic]
+fn resolve_withdrawn_dispute_panics() {
+    let (env, admin, _oracle, client) = setup();
+    let custodian = Address::generate(&env);
+    let (id, _asset) = submit_real_estate_attestation(&env, &client, &admin, &custodian);
+
+    let challenger = Address::generate(&env);
+    let dispute_id = client.dispute_attestation(
+        &id,
+        &challenger,
+        &Symbol::new(&env, "fraud"),
+        &0i128,
+        &BytesN::from_array(&env, &[8u8; 32]),
+    );
+    client.withdraw_dispute(&challenger, &dispute_id);
+    client.resolve_dispute(&admin, &dispute_id, &Symbol::new(&env, "upheld"), &0i128);
+}
+
+#[test]
+#[should_panic]
+fn withdraw_dispute_by_non_challenger_panics() {
+    let (env, admin, _oracle, client) = setup();
+    let custodian = Address::generate(&env);
+    let (id, _asset) = submit_real_estate_attestation(&env, &client, &admin, &custodian);
+
+    let challenger = Address::generate(&env);
+    let dispute_id = client.dispute_attestation(
+        &id,
+        &challenger,
+        &Symbol::new(&env, "fraud"),
+        &0i128,
+        &BytesN::from_array(&env, &[8u8; 32]),
+    );
+    let attacker = Address::generate(&env);
+    client.withdraw_dispute(&attacker, &dispute_id);
+}
+
+#[test]
+#[should_panic]
+fn begin_dispute_review_by_non_admin_panics() {
+    let (env, admin, _oracle, client) = setup();
+    let custodian = Address::generate(&env);
+    let (id, _asset) = submit_real_estate_attestation(&env, &client, &admin, &custodian);
+
+    let challenger = Address::generate(&env);
+    let dispute_id = client.dispute_attestation(
+        &id,
+        &challenger,
+        &Symbol::new(&env, "fraud"),
+        &0i128,
+        &BytesN::from_array(&env, &[8u8; 32]),
+    );
+    let attacker = Address::generate(&env);
+    client.begin_dispute_review(&attacker, &dispute_id);
+}
+
+#[test]
+#[should_panic]
+fn begin_dispute_review_twice_panics() {
+    let (env, admin, _oracle, client) = setup();
+    let custodian = Address::generate(&env);
+    let (id, _asset) = submit_real_estate_attestation(&env, &client, &admin, &custodian);
+
+    let challenger = Address::generate(&env);
+    let dispute_id = client.dispute_attestation(
+        &id,
+        &challenger,
+        &Symbol::new(&env, "fraud"),
+        &0i128,
+        &BytesN::from_array(&env, &[8u8; 32]),
+    );
+    client.begin_dispute_review(&admin, &dispute_id);
+    client.begin_dispute_review(&admin, &dispute_id);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Issue #360: configurable oracle freshness windows for new attestations
+// ═══════════════════════════════════════════════════════════════════════════════
+
+#[test]
+fn freshness_window_defaults_and_is_configurable() {
+    let (env, admin, _oracle, client) = setup();
+    let default_window = client.get_oracle_freshness_window();
+    assert!(default_window > 0);
+
+    client.set_oracle_freshness_window(&admin, &3600u64);
+    assert_eq!(client.get_oracle_freshness_window(), 3600u64);
+
+    env.ledger().set_timestamp(10_000);
+    let custodian = Address::generate(&env);
+    let verification_type = Symbol::new(&env, "real_estate");
+    register_custodian(
+        &env,
+        &client,
+        &admin,
+        &custodian,
+        Vec::from_array(&env, [verification_type.clone()]),
+    );
+
+    let asset = Address::generate(&env);
+    let fresh = make_attestation(&env, &asset, &custodian, &verification_type, 86400);
+    env.ledger().set_timestamp(10_000 + 3600);
+    let id = client.submit_attestation(&fresh);
+    assert!(client.is_attestation_valid(&id));
+}
+
+#[test]
+#[should_panic]
+fn stale_attestation_timestamp_rejected() {
+    let (env, admin, _oracle, client) = setup();
+    let custodian = Address::generate(&env);
+    let verification_type = Symbol::new(&env, "real_estate");
+    register_custodian(
+        &env,
+        &client,
+        &admin,
+        &custodian,
+        Vec::from_array(&env, [verification_type.clone()]),
+    );
+    client.set_oracle_freshness_window(&admin, &3600u64);
+
+    env.ledger().set_timestamp(10_000);
+    let asset = Address::generate(&env);
+    let attestation = make_attestation(&env, &asset, &custodian, &verification_type, 86400);
+    env.ledger().set_timestamp(10_000 + 3601);
+    client.submit_attestation(&attestation);
+}
+
+#[test]
+#[should_panic]
+fn future_attestation_timestamp_rejected() {
+    let (env, admin, _oracle, client) = setup();
+    let custodian = Address::generate(&env);
+    let verification_type = Symbol::new(&env, "real_estate");
+    register_custodian(
+        &env,
+        &client,
+        &admin,
+        &custodian,
+        Vec::from_array(&env, [verification_type.clone()]),
+    );
+
+    env.ledger().set_timestamp(10_000);
+    let asset = Address::generate(&env);
+    let attestation = make_attestation(&env, &asset, &custodian, &verification_type, 86400);
+    env.ledger().set_timestamp(5_000);
+    client.submit_attestation(&attestation);
+}
+
+#[test]
+#[should_panic]
+fn set_freshness_window_by_non_admin_panics() {
+    let (env, _admin, _oracle, client) = setup();
+    let attacker = Address::generate(&env);
+    client.set_oracle_freshness_window(&attacker, &3600u64);
+}
+
+#[test]
+#[should_panic]
+fn set_zero_freshness_window_panics() {
+    let (env, admin, _oracle, client) = setup();
+    client.set_oracle_freshness_window(&admin, &0u64);
+// Issue #364: events for custody proof acceptance and rejection
+// ═══════════════════════════════════════════════════════════════════════════════
+
+fn assert_event_published(env: &Env, name: &str) {
+    for event in env.events().all().iter() {
+        let topics = event.1;
+        if let Some(topic) = topics.get(0) {
+            let symbol: Option<Symbol> = topic.try_into_val(env).ok();
+            if symbol == Some(Symbol::new(env, name)) {
+                return;
+            }
+        }
+    }
+    panic!("expected event `{name}` to be published");
+}
+
+fn seed_registered_asset(
+    env: &Env,
+    client: &CustodyValidatorClient<'static>,
+    asset: &Address,
+) {
+    let registration = AssetRegistration {
+        asset_address: asset.clone(),
+        asset_type: Symbol::new(env, "real_estate"),
+        legal_identifier: Symbol::new(env, "LEGAL_001"),
+        jurisdiction: Symbol::new(env, "US"),
+        custody_requirements: Vec::new(env),
+        verification_frequency: 86400,
+        required_oracles: 1,
+        last_verified: env.ledger().timestamp(),
+        is_active: true,
+    };
+    env.as_contract(&client.address, || {
+        let key = Symbol::new(env, "registered_assets");
+        let mut assets: Map<Address, AssetRegistration> = env
+            .storage()
+            .instance()
+            .get(&key)
+            .unwrap_or(Map::new(env));
+        assets.set(asset.clone(), registration);
+        env.storage().instance().set(&key, &assets);
+    });
+}
+
+fn make_proof(env: &Env, asset: &Address, provider: &Address) -> CustodyProof {
+    let now = env.ledger().timestamp();
+    CustodyProof {
+        proof_id: 1,
+        asset_address: asset.clone(),
+        asset_type: Symbol::new(env, "real_estate"),
+        custody_provider: provider.clone(),
+        verification_timestamp: now,
+        expiry_timestamp: now + 86400,
+        asset_value: 1_000_000i128,
+        asset_location: Symbol::new(env, "Vault"),
+        legal_title: Symbol::new(env, "Title"),
+        insurance_coverage: 1_000_000i128,
+        audit_report_hash: BytesN::from_array(env, &[3u8; 32]),
+        oracle_signatures: Vec::from_array(env, [BytesN::from_array(env, &[4u8; 64])]),
+        metadata: Map::new(env),
+        is_valid: false,
+    }
+}
+
+#[test]
+fn valid_custody_proof_is_accepted_and_emits_event() {
+    let (env, _admin, oracle, client) = setup();
+    let asset = Address::generate(&env);
+    seed_registered_asset(&env, &client, &asset);
+
+    let proof = make_proof(&env, &asset, &oracle);
+    assert!(client.validate_proof(&proof));
+    assert_event_published(&env, "custody_proof_accepted");
+}
+
+#[test]
+fn unregistered_asset_proof_is_rejected_and_emits_event() {
+    let (env, _admin, oracle, client) = setup();
+    let asset = Address::generate(&env);
+
+    let proof = make_proof(&env, &asset, &oracle);
+    assert!(!client.validate_proof(&proof));
+    assert_event_published(&env, "custody_proof_rejected");
+}
+
+#[test]
+fn stale_custody_proof_is_rejected_and_emits_event() {
+    let (env, _admin, oracle, client) = setup();
+    // Move past the proof age window so a 31-day-old proof is genuinely old.
+    env.ledger().set_timestamp(86400 * 40);
+    let asset = Address::generate(&env);
+    seed_registered_asset(&env, &client, &asset);
+
+    let mut proof = make_proof(&env, &asset, &oracle);
+    // Older than the configured 30-day maximum proof age.
+    proof.verification_timestamp = env.ledger().timestamp() - 86400 * 31;
+
+    assert!(!client.validate_proof(&proof));
+    assert_event_published(&env, "custody_proof_rejected");
+}
+
+#[test]
+fn future_dated_custody_proof_is_rejected() {
+    let (env, _admin, oracle, client) = setup();
+    let asset = Address::generate(&env);
+    seed_registered_asset(&env, &client, &asset);
+
+    let mut proof = make_proof(&env, &asset, &oracle);
+    proof.verification_timestamp = env.ledger().timestamp() + 1;
+
+    assert!(!client.validate_proof(&proof));
+    assert_event_published(&env, "custody_proof_rejected");
+}
+
+#[test]
+fn inactive_oracle_proof_is_rejected() {
+    let (env, admin, oracle, client) = setup();
+    let asset = Address::generate(&env);
+    seed_registered_asset(&env, &client, &asset);
+    client.update_oracle_status(&admin, &oracle, &false);
+
+    let proof = make_proof(&env, &asset, &oracle);
+    assert!(!client.validate_proof(&proof));
+    assert_event_published(&env, "custody_proof_rejected");
+}
+
+#[test]
+fn proof_with_insufficient_insurance_is_rejected() {
+    let (env, _admin, oracle, client) = setup();
+    let asset = Address::generate(&env);
+    seed_registered_asset(&env, &client, &asset);
+
+    let mut proof = make_proof(&env, &asset, &oracle);
+    proof.insurance_coverage = 0;
+
+    assert!(!client.validate_proof(&proof));
+    assert_event_published(&env, "custody_proof_rejected");
 }
