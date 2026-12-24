@@ -32,6 +32,7 @@ import {
 import { DEFAULT_DECIMALS, DEFAULT_FEE_RATE, DEFAULT_TIMEOUT_SECONDS, DEFAULT_PAGINATION_LIMIT } from './constants';
 import { createLogger, Logger } from './logger';
 import { validateAddress, validateAmount, validateNonEmptyString, validatePositiveInteger, validateServerUrl, validateRange } from './validation';
+import { RequestOptions, withRequestOptions } from './request';
 
 export class TokenClient {
   private server: Server;
@@ -49,9 +50,13 @@ export class TokenClient {
     this.logger = createLogger('TokenClient');
   }
 
-  async getTokenInfo(): Promise<AssetInfo> {
+  async getTokenInfo(options: RequestOptions = {}): Promise<AssetInfo> {
     try {
-      const result = await this.contract.call('get_token_info');
+      const result = await withRequestOptions(
+        () => this.contract.call('get_token_info') as any,
+        options,
+        this.config.requestTimeoutMs
+      );
       const tokenInfo = this.convertScValToAssetInfo(result.result);
       return tokenInfo;
     } catch (error) {
@@ -59,10 +64,14 @@ export class TokenClient {
     }
   }
 
-  async getBalance(address: Address): Promise<Balance> {
+  async getBalance(address: Address, options: RequestOptions = {}): Promise<Balance> {
     validateAddress(address, 'address');
     try {
-      const result = await this.contract.call('get_balance', new Address(address));
+      const result = await withRequestOptions(
+        () => this.contract.call('get_balance', new Address(address)) as any,
+        options,
+        this.config.requestTimeoutMs
+      );
       const balance = this.convertScValToBalance(result.result);
       return balance;
     } catch (error) {
@@ -403,7 +412,7 @@ export class TokenClient {
     }
   }
 
-  async getTokenStats(): Promise<{
+  async getTokenStats(options: RequestOptions = {}): Promise<{
     totalSupply: string;
     circulatingSupply: string;
     totalHolders: number;
@@ -411,7 +420,7 @@ export class TokenClient {
     transferCount: number;
   }> {
     try {
-      const tokenInfo = await this.getTokenInfo();
+      const tokenInfo = await this.getTokenInfo(options);
       
       return {
         totalSupply: tokenInfo.totalSupply,
@@ -428,7 +437,8 @@ export class TokenClient {
   async getTransferHistory(
     address: Address,
     limit: number = DEFAULT_PAGINATION_LIMIT,
-    cursor?: string
+    cursor?: string,
+    options: RequestOptions = {}
   ): Promise<{
     transfers: Array<{
       from: Address;
@@ -443,11 +453,15 @@ export class TokenClient {
     validateAddress(address, 'address');
     validatePositiveInteger(limit, 'limit');
     try {
-      const payments = await this.server.payments()
-        .forAccount(address.toString())
-        .limit(limit)
-        .cursor(cursor || '')
-        .call();
+      const payments = await withRequestOptions(
+        () => this.server.payments()
+          .forAccount(address.toString())
+          .limit(limit)
+          .cursor(cursor || '')
+          .call(),
+        options,
+        this.config.requestTimeoutMs
+      );
 
       const transfers = payments.records.map((record: any) => ({
         from: new Address(record.from || record.source_account),
@@ -497,7 +511,8 @@ export class TokenClient {
   async checkTransferAllowed(
     from: Address,
     to: Address,
-    amount: string
+    amount: string,
+    options: RequestOptions = {}
   ): Promise<{
     allowed: boolean;
     reason?: string;
@@ -507,11 +522,15 @@ export class TokenClient {
     validateAddress(to, 'to');
     validateAmount(amount, 'amount');
     try {
-      const result = await this.contract.call(
-        'check_transfer_compliance', 
-        new Address(from), 
-        new Address(to), 
-        new ScInt(amount, xdr.ScValType.ScvI128)
+      const result = await withRequestOptions(
+        () => this.contract.call(
+          'check_transfer_compliance', 
+          new Address(from), 
+          new Address(to), 
+          new ScInt(amount, xdr.ScValType.ScvI128)
+        ) as any,
+        options,
+        this.config.requestTimeoutMs
       );
       const isAllowed = scValToNative(result.result);
       return {

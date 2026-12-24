@@ -1,6 +1,7 @@
 #![cfg(test)]
 
 use soroban_sdk::{
+    contract, contractimpl,
     testutils::{Address as _, Events as _},
     Address, BytesN, Env, Map, Symbol, TryFromVal as _, TryIntoVal as _, Vec,
 };
@@ -391,4 +392,143 @@ fn executing_vetoed_proposal_panics() {
 
     shared_governance::veto_proposal(g.env.clone(), c1, id);
     shared_governance::execute_mark(g.env.clone(), g.admin.clone(), id);
+}
+
+// ── Issue #375: consumed proposals ───────────────────────────────────────────
+
+/// Test-only contract so the governance helpers run inside a real contract
+/// frame (they read and write instance storage).
+#[contract]
+struct GovHarness;
+
+#[contractimpl]
+impl GovHarness {
+    pub fn init(env: Env, admin: Address, owner: Address) {
+        let owners = Vec::from_array(&env, [owner]);
+        shared_governance::write_governance(&env, &admin, &owners, 1, 0);
+    }
+
+    pub fn set_emergency_review(env: Env, admin: Address, seconds: u64) {
+        shared_governance::set_emergency_review_seconds(&env, &admin, seconds);
+    }
+
+    pub fn propose(env: Env, proposer: Address, payload: BytesN<32>) -> u64 {
+        let key = Symbol::new(&env, "unfreeze");
+        shared_governance::create_emergency_proposal(env, proposer, key, payload)
+    }
+
+    pub fn approve(env: Env, approver: Address, proposal_id: u64) {
+        shared_governance::approve(env, approver, proposal_id);
+    }
+
+    pub fn cancel(env: Env, owner: Address, proposal_id: u64) {
+        shared_governance::cancel_proposal(env, owner, proposal_id);
+    }
+
+    pub fn execute(env: Env, executor: Address, proposal_id: u64) {
+        shared_governance::execute_mark(env, executor, proposal_id);
+    }
+
+    pub fn simulate(env: Env, proposal_id: u64) {
+        shared_governance::simulate_proposal(&env, proposal_id);
+    }
+
+    pub fn consumed(env: Env, proposal_id: u64) -> bool {
+        shared_governance::proposal_is_consumed(&env, proposal_id)
+    }
+
+    pub fn can_execute(env: Env, proposal_id: u64, payload: BytesN<32>) -> bool {
+        let key = Symbol::new(&env, "unfreeze");
+        shared_governance::can_execute(&env, proposal_id, key, payload)
+    }
+}
+
+fn harness() -> (Env, GovHarnessClient<'static>, Address) {
+    let env = Env::default();
+    env.mock_all_auths();
+    let admin = Address::generate(&env);
+    let id = env.register_contract(None, GovHarness);
+    let client = GovHarnessClient::new(&env, &id);
+    client.init(&admin, &admin);
+    client.set_emergency_review(&admin, &0u64);
+    (env, client, admin)
+}
+
+fn payload(env: &Env) -> BytesN<32> {
+    BytesN::from_array(env, &[7u8; 32])
+}
+
+#[test]
+fn proposal_is_not_consumed_before_execution() {
+    let (env, client, admin) = harness();
+    let payload = payload(&env);
+    let id = client.propose(&admin, &payload);
+    client.approve(&admin, &id);
+
+    assert!(!client.consumed(&id));
+    assert!(client.can_execute(&id, &payload));
+}
+
+#[test]
+fn executed_proposal_is_consumed_and_no_longer_executable() {
+    let (env, client, admin) = harness();
+    let payload = payload(&env);
+    let id = client.propose(&admin, &payload);
+    client.approve(&admin, &id);
+    client.execute(&admin, &id);
+
+    assert!(client.consumed(&id));
+    assert!(!client.can_execute(&id, &payload));
+}
+
+#[test]
+#[should_panic]
+fn executing_consumed_proposal_panics() {
+    let (env, client, admin) = harness();
+    let payload = payload(&env);
+    let id = client.propose(&admin, &payload);
+    client.approve(&admin, &id);
+    client.execute(&admin, &id);
+    client.execute(&admin, &id);
+}
+
+#[test]
+#[should_panic]
+fn executing_cancelled_proposal_panics() {
+    let (env, client, admin) = harness();
+    let payload = payload(&env);
+    let id = client.propose(&admin, &payload);
+    client.approve(&admin, &id);
+    client.cancel(&admin, &id);
+    client.execute(&admin, &id);
+}
+
+#[test]
+#[should_panic]
+fn simulating_consumed_proposal_panics() {
+    let (env, client, admin) = harness();
+    let payload = payload(&env);
+    let id = client.propose(&admin, &payload);
+    client.approve(&admin, &id);
+    client.execute(&admin, &id);
+    client.simulate(&id);
+}
+
+#[test]
+fn consuming_one_proposal_does_not_affect_another() {
+    let (env, client, admin) = harness();
+    let payload = payload(&env);
+    let first = client.propose(&admin, &payload);
+    let second = client.propose(&admin, &payload);
+    client.approve(&admin, &first);
+    client.approve(&admin, &second);
+
+    client.execute(&admin, &first);
+
+    assert!(client.consumed(&first));
+    assert!(!client.consumed(&second));
+    assert!(client.can_execute(&second, &payload));
+
+    client.execute(&admin, &second);
+    assert!(client.consumed(&second));
 }
