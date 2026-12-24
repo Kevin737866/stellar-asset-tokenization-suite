@@ -9,6 +9,7 @@ import { ComplianceClient } from './complianceClient';
 import { CustodyClient } from './custody';
 import { CustodyMonitoring } from './custodyMonitoring';
 import {
+  classifySimulationError,
   InvalidParametersError,
   UnauthorizedError,
   RWASDKError,
@@ -345,13 +346,15 @@ const BATCH_OVERHEAD_FEE = 1000;
  */
 function normalizeSimulationResult(simulation: any): SimulationResult {
   if (!simulation || typeof simulation !== 'object') {
+    const errorMessage = 'Simulation returned no result';
     return {
       success: false,
       events: [],
       returnValue: null,
       gasUsed: '0',
       storageChanges: [],
-      errorMessage: 'Simulation returned no result',
+      errorMessage,
+      errorCode: classifySimulationError(errorMessage),
     };
   }
 
@@ -380,6 +383,7 @@ function normalizeSimulationResult(simulation: any): SimulationResult {
     gasUsed: String(simulation.cost?.cpuInsns || 0),
     storageChanges,
     errorMessage,
+    errorCode: isSuccess ? undefined : classifySimulationError(errorMessage),
   };
 }
 
@@ -1201,7 +1205,7 @@ export class StellarRWASDK {
     if (!simulation.success) {
       throw new TransactionError(
         `Transaction validation failed: ${simulation.errorMessage}`,
-        { simulation }
+        { simulation, errorCode: simulation.errorCode }
       );
     }
     return simulation;

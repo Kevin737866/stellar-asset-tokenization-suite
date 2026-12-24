@@ -666,6 +666,22 @@ pub fn veto_proposal(env: Env, council_member: Address, proposal_id: u64) -> u32
     votes
 }
 
+/// Maximum number of proposals returned by a single [`list_proposals`] page.
+pub const MAX_PROPOSAL_PAGE_LIMIT: u32 = 50;
+
+/// Paginated slice of proposals returned by [`list_proposals`].
+#[contracttype]
+#[derive(Clone)]
+pub struct ProposalPage {
+    /// Proposals ordered by strictly ascending `id`, starting after `cursor`.
+    pub proposals: soroban_sdk::Vec<Proposal>,
+    /// Stable continuation cursor (`id` of the last returned proposal), or
+    /// `None` when no further proposals exist after this page.
+    pub next_cursor: Option<u64>,
+    /// `true` when additional proposals exist after this page.
+    pub has_more: bool,
+}
+
 pub fn read_proposal(env: &Env, proposal_id: u64) -> Proposal {
     let proposals_key = Symbol::new(env, "gov_proposals");
     let proposals: soroban_sdk::Map<u64, Proposal> = env
@@ -677,6 +693,101 @@ pub fn read_proposal(env: &Env, proposal_id: u64) -> Proposal {
     proposals
         .get(proposal_id)
         .unwrap_or_else(|| panic_with_error!(env, GovernanceError::ProposalNotFound))
+}
+
+/// Issue #376: return a bounded page of proposals ordered by ascending `id`,
+/// starting strictly after `cursor`.
+///
+/// - **Authorization**: read-only helper; any caller may invoke it and no state
+///   is modified.
+/// - **Input semantics**:
+///   - `cursor`: exclusive lower bound (`0` starts at proposal ID `1`). Passing
+///     `ProposalPage::next_cursor` from a previous call yields the next page
+///     with no duplicates or skipped entries even as new proposals are appended.
+///   - `limit`: must be `>= 1`. Passing `0` panics with
+///     `GovernanceError::InvalidProposalPayload`. Values greater than
+///     [`MAX_PROPOSAL_PAGE_LIMIT`] are clamped to [`MAX_PROPOSAL_PAGE_LIMIT`].
+/// - **Boundary behavior**: returns an empty page with `next_cursor: None` and
+///   `has_more: false` when no proposals exist or `cursor` is at or past the
+///   latest proposal ID (including `u64::MAX`).
+pub fn list_proposals(env: &Env, cursor: u64, limit: u32) -> ProposalPage {
+    if limit == 0 {
+        panic_with_error!(env, GovernanceError::InvalidProposalPayload);
+    }
+
+    let capped_limit = limit.min(MAX_PROPOSAL_PAGE_LIMIT);
+    let proposal_count: u64 = env
+        .storage()
+        .instance()
+        .get(&Symbol::new(env, "gov_proposal_count"))
+        .unwrap_or(0u64);
+
+    if proposal_count == 0 || cursor >= proposal_count {
+        return ProposalPage {
+            proposals: Vec::new(env),
+            next_cursor: None,
+            has_more: false,
+        };
+    }
+
+    let proposals_key = Symbol::new(env, "gov_proposals");
+    let proposals: soroban_sdk::Map<u64, Proposal> = env
+        .storage()
+        .instance()
+        .get(&proposals_key)
+        .unwrap_or(soroban_sdk::Map::new(env));
+
+    let mut page = Vec::<Proposal>::new(env);
+    let mut last_id = cursor;
+    let mut id = match cursor.checked_add(1) {
+        Some(next) => next,
+        None => {
+            return ProposalPage {
+                proposals: page,
+                next_cursor: None,
+                has_more: false,
+            };
+        }
+    };
+
+    while id <= proposal_count && page.len() < capped_limit {
+        if let Some(proposal) = proposals.get(id) {
+            last_id = id;
+            page.push_back(proposal);
+        }
+        id = match id.checked_add(1) {
+            Some(next) => next,
+            None => {
+                return ProposalPage {
+                    proposals: page,
+                    next_cursor: None,
+                    has_more: false,
+                };
+            }
+        };
+    }
+
+    let mut has_more = false;
+    if !page.is_empty() {
+        let mut probe = id;
+        while probe <= proposal_count {
+            if proposals.contains_key(probe) {
+                has_more = true;
+                break;
+            }
+            match probe.checked_add(1) {
+                Some(next) => probe = next,
+                None => break,
+            }
+        }
+    }
+
+    let next_cursor = if has_more { Some(last_id) } else { None };
+    ProposalPage {
+        proposals: page,
+        next_cursor,
+        has_more,
+    }
 }
 
 /// Issue #188: whether the security council has vetoed the proposal.
