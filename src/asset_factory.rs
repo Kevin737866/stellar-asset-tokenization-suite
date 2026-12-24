@@ -166,6 +166,22 @@ pub struct AssetQueryPage {
     pub has_more: bool,
 }
 
+fn registry_key(env: &Env) -> Symbol {
+    Symbol::new(env, "registry")
+}
+
+fn templates_key(env: &Env) -> Symbol {
+    Symbol::new(env, "templates")
+}
+
+fn admin_key(env: &Env) -> Symbol {
+    Symbol::new(env, "admin")
+}
+
+fn asset_count_key(env: &Env) -> Symbol {
+    Symbol::new(env, "asset_count")
+}
+
 #[contract]
 pub struct AssetFactory;
 

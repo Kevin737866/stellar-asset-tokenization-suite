@@ -31,6 +31,7 @@ import {
 import { DEFAULT_FEE_RATE, DEFAULT_TIMEOUT_SECONDS, DEFAULT_PAGINATION_LIMIT, DEFAULT_ORDER_EXPIRY_HOURS, DEFAULT_PRICE_HISTORY_LIMIT, DEFAULT_MARKET_DEPTH } from './constants';
 import { createLogger, Logger } from './logger';
 import { validateAddress, validateAmount, validateNonEmptyString, validatePositiveInteger, validateServerUrl, validateRange } from './validation';
+import { RequestOptions, withRequestOptions } from './request';
 
 export class MarketClient {
   private server: Server;
@@ -219,10 +220,14 @@ export class MarketClient {
     }
   }
 
-  async getOrderBook(tokenAddress: Address): Promise<OrderBook> {
+  async getOrderBook(tokenAddress: Address, options: RequestOptions = {}): Promise<OrderBook> {
     validateAddress(tokenAddress, 'tokenAddress');
     try {
-      const result = await this.contract.call('get_order_book', new Address(tokenAddress));
+      const result = await withRequestOptions(
+        () => this.contract.call('get_order_book', new Address(tokenAddress)) as any,
+        options,
+        this.config.requestTimeoutMs
+      );
       const orderBook = this.convertScValToOrderBook(result.result);
       return orderBook;
     } catch (error) {
@@ -230,10 +235,14 @@ export class MarketClient {
     }
   }
 
-  async getOrder(orderId: number): Promise<Order> {
+  async getOrder(orderId: number, options: RequestOptions = {}): Promise<Order> {
     validatePositiveInteger(orderId, 'orderId');
     try {
-      const result = await this.contract.call('get_order', new ScInt(orderId));
+      const result = await withRequestOptions(
+        () => this.contract.call('get_order', new ScInt(orderId)) as any,
+        options,
+        this.config.requestTimeoutMs
+      );
       const order = this.convertScValToOrder(result.result);
       return order;
     } catch (error) {
@@ -241,10 +250,14 @@ export class MarketClient {
     }
   }
 
-  async getUserOrders(user: Address): Promise<Order[]> {
+  async getUserOrders(user: Address, options: RequestOptions = {}): Promise<Order[]> {
     validateAddress(user, 'user');
     try {
-      const result = await this.contract.call('get_user_orders', new Address(user));
+      const result = await withRequestOptions(
+        () => this.contract.call('get_user_orders', new Address(user)) as any,
+        options,
+        this.config.requestTimeoutMs
+      );
       const orders = this.convertScValToOrderArray(result.result);
       return orders;
     } catch (error) {
@@ -254,15 +267,20 @@ export class MarketClient {
 
   async getRecentTrades(
     tokenAddress: Address,
-    limit: number = DEFAULT_PAGINATION_LIMIT
+    limit: number = DEFAULT_PAGINATION_LIMIT,
+    options: RequestOptions = {}
   ): Promise<Trade[]> {
     validateAddress(tokenAddress, 'tokenAddress');
     validatePositiveInteger(limit, 'limit');
     try {
-      const result = await this.contract.call(
-        'get_recent_trades', 
-        new Address(tokenAddress), 
-        new ScInt(limit)
+      const result = await withRequestOptions(
+        () => this.contract.call(
+          'get_recent_trades', 
+          new Address(tokenAddress), 
+          new ScInt(limit)
+        ) as any,
+        options,
+        this.config.requestTimeoutMs
       );
       const trades = this.convertScValToTradeArray(result.result);
       return trades;
