@@ -1452,9 +1452,9 @@ impl SecondaryMarket {
                     let prev = sorted.get(pos - 1).unwrap();
                     let prev_before = if order.price != prev.price {
                         if resting_is_bid {
-                            order.price < prev.price
-                        } else {
                             order.price > prev.price
+                        } else {
+                            order.price < prev.price
                         }
                     } else if order.created_at != prev.created_at {
                         order.created_at < prev.created_at

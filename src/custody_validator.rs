@@ -1930,15 +1930,6 @@ impl CustodyValidator {
         revocations.get(attestation_id)
     }
 
-    pub fn validate_proof(env: Env, proof: CustodyProof) -> bool {
-        let config: ValidationConfig = env
-            .storage()
-            .instance()
-            .get(&Symbol::new(&env, "config"))
-            .unwrap_or_else(|| {
-                panic_with_error!(&env, CustodyError::ConfigNotFound);
-            });
-
     /// Issue #364: classify why a custody proof is rejected. Returns `None`
     /// when every check passes.
     fn proof_rejection_reason(
@@ -2057,7 +2048,7 @@ impl CustodyValidator {
             });
 
         // Fail closed if no configured oracles are currently active.
-        if Self::count_active_oracles(&env) == 0 {
+        if Self::list_active_oracles(env.clone()).is_empty() {
             return false;
         }
 
