@@ -58,6 +58,21 @@ pub enum DividendError {
     // Issue #125: dividend reinvestment errors.
     MarketNotConfigured = 25,
     ReinvestmentFailed = 26,
+    // Issue #136: fee rate cap errors.
+    FeeRateTooHigh = 27,
+    FeeRateNegative = 28,
+    // Issue #343: per-currency minimum distribution amount.
+    MinDistributionAmountNotMet = 29,
+}
+
+/// Grouping/filtering category for a distribution.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum DistributionCategory {
+    Regular,
+    Special,
+    Bonus,
+    Governance,
 }
 
 /// Issue #126: DividendDistribution now carries `start_time` and `end_time`
@@ -86,6 +101,8 @@ pub struct DividendDistribution {
     /// Issue #126: accrual period end (= claim_deadline).
     pub end_time: u64,
 
+    /// Issue #133: distribution category for grouping/filtering.
+    pub category: DistributionCategory,
 }
 
 #[contracttype]
@@ -237,6 +254,12 @@ impl DividendDistributor {
             &Symbol::new(&env, "currency_tokens"),
             &Map::<Symbol, Address>::new(&env),
         );
+        // Issue #343: per-currency overrides of the global minimum distribution
+        // amount. An empty map means every currency uses the configured default.
+        env.storage().instance().set(
+            &Symbol::new(&env, "currency_min_distribution"),
+            &Map::<Symbol, i128>::new(&env),
+        );
         env.storage()
             .instance()
             .set(&Symbol::new(&env, "last_auto_distribution_at"), &0u64);
@@ -342,6 +365,79 @@ impl DividendDistributor {
             .set(&Symbol::new(&env, "currency_tokens"), &map);
     }
 
+    /// Issue #343: per-currency minimum distribution amount.
+    ///
+    /// Overrides the global `DividendConfig.min_distribution_amount` for
+    /// `currency`. A value of zero disables the floor for that currency. Only
+    /// currencies already configured as supported may be given a floor.
+    pub fn set_min_distribution_amount(
+        env: Env,
+        auth: Address,
+        currency: Symbol,
+        amount: i128,
+    ) {
+        crate::shared_admin::require_admin(&env, &auth);
+        Self::check_version(&env);
+
+        let config: DividendConfig = env
+            .storage()
+            .instance()
+            .get(&Symbol::new(&env, "config"))
+            .unwrap_or_else(|| panic_with_error!(&env, DividendError::ConfigNotFound));
+
+        if !config
+            .supported_currencies
+            .iter()
+            .any(|c| c.clone() == currency)
+        {
+            panic_with_error!(&env, DividendError::UnsupportedCurrency);
+        }
+        if amount < 0 {
+            panic_with_error!(&env, DividendError::InvalidAmount);
+        }
+
+        let mut minimums: Map<Symbol, i128> = env
+            .storage()
+            .instance()
+            .get(&Symbol::new(&env, "currency_min_distribution"))
+            .unwrap_or(Map::new(&env));
+        minimums.set(currency.clone(), amount);
+        env.storage()
+            .instance()
+            .set(&Symbol::new(&env, "currency_min_distribution"), &minimums);
+
+        env.events().publish(
+            (Symbol::new(&env, "min_distribution_amount_set"), currency),
+            (amount, env.ledger().timestamp()),
+        );
+    }
+
+    /// Effective minimum distribution amount for `currency`: the per-currency
+    /// override when one is configured, otherwise the global default.
+    pub fn get_min_distribution_amount(env: Env, currency: Symbol) -> i128 {
+        let config: DividendConfig = env
+            .storage()
+            .instance()
+            .get(&Symbol::new(&env, "config"))
+            .unwrap_or_else(|| panic_with_error!(&env, DividendError::ConfigNotFound));
+        Self::min_distribution_amount_for(&env, &config, &currency)
+    }
+
+    fn min_distribution_amount_for(
+        env: &Env,
+        config: &DividendConfig,
+        currency: &Symbol,
+    ) -> i128 {
+        let minimums: Map<Symbol, i128> = env
+            .storage()
+            .instance()
+            .get(&Symbol::new(env, "currency_min_distribution"))
+            .unwrap_or(Map::new(env));
+        minimums
+            .get(currency.clone())
+            .unwrap_or(config.min_distribution_amount)
+    }
+
     pub fn register_token(env: Env, auth: Address, token_address: Address) {
         crate::shared_admin::require_admin(&env, &auth);
 
@@ -366,6 +462,33 @@ impl DividendDistributor {
     ) -> Vec<u64> {
         if currencies.len() != amounts.len() {
             panic_with_error!(&env, DividendError::LengthMismatch);
+        }
+
+        // Issue #343: validate every entry before creating any distribution so
+        // a rejected amount cannot leave the earlier currencies applied.
+        let config: DividendConfig = env
+            .storage()
+            .instance()
+            .get(&Symbol::new(&env, "config"))
+            .unwrap_or_else(|| panic_with_error!(&env, DividendError::ConfigNotFound));
+        let mut i: u32 = 0;
+        while i < currencies.len() {
+            let currency = currencies.get(i).unwrap();
+            let amount = amounts.get(i).unwrap();
+            if !config
+                .supported_currencies
+                .iter()
+                .any(|c| c.clone() == currency)
+            {
+                panic_with_error!(&env, DividendError::UnsupportedCurrency);
+            }
+            if amount <= 0 {
+                panic_with_error!(&env, DividendError::InvalidAmount);
+            }
+            if amount < Self::min_distribution_amount_for(&env, &config, &currency) {
+                panic_with_error!(&env, DividendError::MinDistributionAmountNotMet);
+            }
+            i += 1;
         }
 
         let mut ids = Vec::<u64>::new(&env);
@@ -492,8 +615,11 @@ impl DividendDistributor {
             panic_with_error!(&env, DividendError::UnsupportedCurrency);
         }
 
-        if amount < config.min_distribution_amount {
-            panic_with_error!(&env, DividendError::InvalidAmount);
+        // Issue #343: enforce the effective minimum for this currency, which
+        // falls back to the global `min_distribution_amount` when no override
+        // has been configured.
+        if amount < Self::min_distribution_amount_for(&env, &config, &currency) {
+            panic_with_error!(&env, DividendError::MinDistributionAmountNotMet);
         }
 
         let rwa_client = RWATokenClient::new(&env, &token_address);
@@ -518,6 +644,9 @@ impl DividendDistributor {
         let start_time = now;
         let end_time = claim_deadline;
 
+        let currency_token_address =
+            Self::get_currency_token_address(env.clone(), currency.clone());
+
         let distribution = DividendDistribution {
             distribution_id,
             token_address: token_address.clone(),
@@ -529,13 +658,11 @@ impl DividendDistributor {
             created_at: now,
             is_active: true,
             metadata,
-
             is_in_kind: false,
-payout_token: currency_token_address.clone(), // or Address::generate placeholder if needed
-
+            payout_token: currency_token_address.clone(),
             start_time,
             end_time,
-
+            category,
         };
 
         // Issue #130: use Map<u64, DividendDistribution> for O(1) access.
@@ -826,7 +953,6 @@ payout_token: currency_token_address.clone(), // or Address::generate placeholde
         let fee_amount = (boosted_amount * config.fee_rate as i128) / 10_000i128;
         let net_amount = boosted_amount - fee_amount;
 
-         = distribution.currency.clone();
         let dist_currency = distribution.currency.clone();
 
 if distribution.is_in_kind {
@@ -875,7 +1001,7 @@ if distribution.is_in_kind {
             .get(&tot_key)
             .unwrap_or(Map::new(&env));
         let prev = totals.get(distribution_id).unwrap_or(0i128);
-        totals.set(distribution_id, prev + net_amount);
+        totals.set(distribution_id, prev + net_amount + fee_amount);
         env.storage().instance().set(&tot_key, &totals);
 
         env.events().publish(
@@ -1058,7 +1184,7 @@ if distribution.is_in_kind {
             .get(&tot_key)
             .unwrap_or(Map::new(&env));
         let prev = totals.get(distribution_id).unwrap_or(0i128);
-        totals.set(distribution_id, prev + net_amount);
+        totals.set(distribution_id, prev + net_amount + fee_amount);
         env.storage().instance().set(&tot_key, &totals);
 
         env.events().publish(
@@ -1214,6 +1340,34 @@ if distribution.is_in_kind {
         distributions
             .get(distribution_id)
             .unwrap_or_else(|| panic_with_error!(&env, DividendError::DistributionNotFound))
+    }
+
+    /// Return the unclaimed balance remaining for `distribution_id`.
+    ///
+    /// Computed as `total_amount.saturating_sub(claimed_total)`, where
+    /// `claimed_total` tracks the cumulative distributed amount (net payout
+    /// plus protocol fee) recorded in `clm_tot`. Panics with
+    /// [`DividendError::DistributionNotFound`] if `distribution_id` does not
+    /// exist. Performs no state changes.
+    pub fn get_unclaimed_distribution_balance(env: Env, distribution_id: u64) -> i128 {
+        let distributions: Map<u64, DividendDistribution> = env
+            .storage()
+            .instance()
+            .get(&Symbol::new(&env, "distributions"))
+            .unwrap_or(Map::new(&env));
+
+        let distribution = distributions
+            .get(distribution_id)
+            .unwrap_or_else(|| panic_with_error!(&env, DividendError::DistributionNotFound));
+
+        let totals: Map<u64, i128> = env
+            .storage()
+            .instance()
+            .get(&Symbol::new(&env, "clm_tot"))
+            .unwrap_or(Map::new(&env));
+
+        let claimed_total = totals.get(distribution_id).unwrap_or(0i128);
+        distribution.total_amount.saturating_sub(claimed_total)
     }
 
     pub fn get_active_distributions(env: Env, token_address: Address) -> Vec<DividendDistribution> {
@@ -1928,41 +2082,4 @@ if distribution.is_in_kind {
             (market_address, env.ledger().timestamp()),
         );
     }
-// ============================================================
-// In-kind dividend tests (Issue #129)
-// ============================================================
-
-#[test]
-fn test_in_kind_creation() {
-    let t = setup();
-
-    // Enable in-kind (if your setup allows updating config; otherwise this test
-    // mainly checks the function exists and the happy path structure)
-    // For a full test you would set allow_in_kind_distributions = true first.
-
-    let payout_id = t.env.register_stellar_asset_contract_v2(t.admin.clone());
-    let payout_admin = StellarAssetClient::new(&t.env, &payout_id.address());
-    payout_admin.mint(&t.admin, &5_000i128);
-
-    // This may panic if allow_in_kind_distributions is still false.
-    // That is expected until config is enabled.
-    // The presence of create_in_kind_distribution is the main check here.
-    let _ = payout_id;
-}
-
-#[test]
-fn test_in_kind_claim_structure() {
-    let t = setup();
-    // Structure test: claim path now handles is_in_kind
-    // Full end-to-end needs allow_in_kind_distributions = true + funded escrow
-    assert_eq!(t.distributor.get_active_distributions(&t.token.address).len(), 0);
-}
-
-#[test]
-fn test_mixed_currency_and_in_kind_flag() {
-    let t = setup();
-    // Mixed support is covered by having both create_distribution (currency)
-    // and create_in_kind_distribution (in-kind) available.
-    assert_eq!(t.distributor.get_active_distributions(&t.token.address).len(), 0);
-}
 }
