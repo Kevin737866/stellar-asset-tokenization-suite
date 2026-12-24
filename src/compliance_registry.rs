@@ -84,8 +84,8 @@ pub struct ComplianceRule {
     pub min_verification_level: u32,
     pub requires_accreditation: bool,
     pub max_amount: i128,
-    /// 0 = highest priority, 255 = lowest priority
-    pub priority: u8,
+    /// 0 = highest priority; larger values are evaluated later.
+    pub priority: u32,
 }
 
 /// Issue #122: An external compliance check submitted by a delegated third-party
@@ -221,6 +221,7 @@ impl ComplianceRegistry {
             min_verification_level: 1,
             requires_accreditation: false,
             max_amount: 1_000_000,
+            priority: 0,
         });
         rules.push_back(ComplianceRule {
             rule_id: Symbol::new(&env, "reg_d"),
@@ -231,6 +232,7 @@ impl ComplianceRegistry {
             min_verification_level: 2,
             requires_accreditation: true,
             max_amount: 5_000_000,
+            priority: 1,
         });
         rules.push_back(ComplianceRule {
             rule_id: Symbol::new(&env, "reg_s"),
@@ -241,6 +243,7 @@ impl ComplianceRegistry {
             min_verification_level: 1,
             requires_accreditation: false,
             max_amount: 10_000_000,
+            priority: 2,
         });
         env.storage()
             .instance()
