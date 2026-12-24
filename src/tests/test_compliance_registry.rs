@@ -3,7 +3,7 @@
 use soroban_sdk::{testutils::Address as _, testutils::Ledger as _, Address, Env, Symbol, Vec};
 
 use crate::compliance_registry::{
-    ComplianceRegistry, ComplianceRegistryClient, ComplianceError, ComplianceRule, KYCStatus, KycState,
+    ComplianceRegistry, ComplianceRegistryClient, ComplianceRule, KYCStatus, KycState,
     TransferLimits,
 };
 

@@ -432,14 +432,14 @@ impl SecondaryMarket {
             .set(&Symbol::new(&env, "admin"), &new_admin);
     }
 
+    // ── Issue #356: listing and per-market trading status ──────────────────
+
     /// Place a resting limit order and escrow the full order value.
     ///
     /// A buy order transfers `amount * price` of the base currency from the
     /// maker into the contract; a sell order transfers `amount` RWA tokens.
     /// The order is added to the price-time book and remains reserved until
     /// filled, cancelled or expired. Returns the new order id.
-    // ── Issue #356: listing and per-market trading status ──────────────────
-
     /// List `token_address` for trading with `Active` status (admin only).
     ///
     /// Listing is idempotent; listing an already-listed token resets its
@@ -923,7 +923,7 @@ impl SecondaryMarket {
         if reference_price <= 0 {
             panic_with_error!(&env, MarketError::InvalidParameters);
         }
-        if max_slippage_bps < 0 || max_slippage_bps > 10000 {
+        if !(0..=10000).contains(&max_slippage_bps) {
             panic_with_error!(&env, MarketError::InvalidParameters);
         }
 

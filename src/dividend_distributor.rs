@@ -63,18 +63,6 @@ pub enum DividendError {
     MinDistributionAmountNotMet = 29,
 }
 
-/// Issue #133: category of a dividend distribution.
-#[contracttype]
-#[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord)]
-pub enum DistributionCategory {
-    Regular,
-    // Issue #136: fee rate cap errors.
-    FeeRateTooHigh = 27,
-    FeeRateNegative = 28,
-    // Issue #343: per-currency minimum distribution amount.
-    MinDistributionAmountNotMet = 29,
-}
-
 /// Grouping/filtering category for a distribution.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -111,10 +99,6 @@ pub struct DividendDistribution {
     pub start_time: u64,
     /// Issue #126: accrual period end (= claim_deadline).
     pub end_time: u64,
-    /// Issue #133: distribution category.
-
-    /// Issue #133: distribution category for grouping/filtering.
-    pub category: DistributionCategory,
 }
 
 #[contracttype]
@@ -140,12 +124,6 @@ pub enum ClaimState {
     Unclaimed,
     InProgress,
     Claimed,
-}
-
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum DistributionCategory {
-    Regular,
 }
 
 #[contracttype]

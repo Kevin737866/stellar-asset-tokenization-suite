@@ -487,8 +487,8 @@ impl CustodyValidator {
         );
         // Issue #358: explicit revocation records keyed by attestation id.
         env.storage().instance().set(
-            &Symbol::new(&env, "revocations"),
-            &Map::<u64, RevocationRecord>::new(&env),
+            &Symbol::new(env, "revocations"),
+            &Map::<u64, RevocationRecord>::new(env),
         );
         env.storage().instance().set(
             &Symbol::new(env, "oracles"),
@@ -532,7 +532,7 @@ impl CustodyValidator {
         );
         // Issue #360: default oracle freshness window for new attestations.
         env.storage().instance().set(
-            &Symbol::new(&env, "oracle_freshness_window"),
+            &Symbol::new(env, "oracle_freshness_window"),
             &DEFAULT_ORACLE_FRESHNESS_WINDOW,
         );
     }

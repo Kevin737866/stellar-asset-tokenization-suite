@@ -88,7 +88,7 @@ pub fn create_commodity_config(
 
     // Issue #379: every commodity token references a physical lot, and that
     // lot must carry a provenance record.
-    if commodity_config.lot_id.to_string().len() == 0 {
+    if commodity_config.lot_id.to_string().is_empty() {
         panic_with_error!(&env, CommodityError::InvalidLotId);
     }
     if commodity_config.provenance_reference == BytesN::from_array(&env, &[0u8; 32]) {
