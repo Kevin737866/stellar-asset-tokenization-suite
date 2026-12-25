@@ -2,14 +2,27 @@
   "compilerOptions": {
     "target": "ES2020",
     "module": "commonjs",
-    "lib": ["ES2020"],
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "jsx": "preserve",
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true,
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true,
-    "moduleResolution": "node"
+    "moduleResolution": "node",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["./src/*"]
+    }
   },
-  "include": ["src/components/**/*.ts"],
-  "exclude": ["src/components/__tests__", "node_modules"]
+  "include": [
+    "src/components/**/*.ts",
+    "src/components/WalletConnect.tsx"
+  ],
+  "exclude": [
+    "node_modules",
+    "src/components/__tests__"
+  ]
 }
