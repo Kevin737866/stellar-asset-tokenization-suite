@@ -7,6 +7,8 @@ use soroban_sdk::{
 };
 
 use crate::compliance_registry::{
+    ComplianceRegistry, ComplianceRegistryClient, ComplianceError, ComplianceRule, KYCStatus, KycState,
+    TransferLimits,
     ComplianceRegistry, ComplianceRegistryClient, ComplianceError, ComplianceRule, KYCStatus,
     KycState, TransferLimits,
 };

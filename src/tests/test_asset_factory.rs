@@ -519,3 +519,73 @@ fn query_assets_uses_a_default_page_size_of_20() {
     assert_eq!(page.assets.len(), 20);
     assert!(page.has_more);
 }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Issue #84: case-insensitive symbol uniqueness
+// ═══════════════════════════════════════════════════════════════════════════════
+
+fn deploy_spec(env: &Env, token_contract: &Address, symbol: &str) -> crate::RwaDeploySpec {
+    crate::RwaDeploySpec {
+        token_contract: token_contract.clone(),
+        asset_name: Symbol::new(env, "Test Asset"),
+        asset_symbol: Symbol::new(env, symbol),
+        total_supply: 1_000_000i128,
+        decimals: 6,
+        asset_type: Symbol::new(env, "RealEstate"),
+        metadata: Map::new(env),
+        compliance_registry: Address::generate(env),
+        dividend_distributor: Address::generate(env),
+    }
+}
+
+fn register_token(env: &Env) -> Address {
+    env.register_contract(None, crate::rwa_token::RWAToken)
+}
+
+#[test]
+#[should_panic]
+fn duplicate_symbol_same_case_is_rejected() {
+    let (env, admin, _, client) = setup_with_id();
+    let token = register_token(&env);
+    client.deploy_rwa_token(&admin, &deploy_spec(&env, &token, "DUP"));
+
+    let second_token = register_token(&env);
+    client.deploy_rwa_token(&admin, &deploy_spec(&env, &second_token, "DUP"));
+}
+
+#[test]
+#[should_panic]
+fn duplicate_symbol_different_case_is_rejected() {
+    let (env, admin, _, client) = setup_with_id();
+    let token = register_token(&env);
+    client.deploy_rwa_token(&admin, &deploy_spec(&env, &token, "MixedCase"));
+
+    let second_token = register_token(&env);
+    client.deploy_rwa_token(&admin, &deploy_spec(&env, &second_token, "mixedcase"));
+}
+
+#[test]
+fn symbol_lookup_is_case_insensitive_and_stores_normalized_symbol() {
+    let (env, admin, _, client) = setup_with_id();
+    let token = register_token(&env);
+    client.deploy_rwa_token(&admin, &deploy_spec(&env, &token, "mixedCase"));
+
+    let upper = client.get_asset_info(&Symbol::new(&env, "MIXEDCASE"));
+    let lower = client.get_asset_info(&Symbol::new(&env, "mixedcase"));
+    let actual = client.get_asset_info(&Symbol::new(&env, "mixedCase"));
+
+    assert_eq!(upper.symbol, Symbol::new(&env, "MIXEDCASE"));
+    assert_eq!(lower.symbol, Symbol::new(&env, "MIXEDCASE"));
+    assert_eq!(actual.symbol, Symbol::new(&env, "MIXEDCASE"));
+    assert_eq!(upper.token_address, lower.token_address);
+}
+
+#[test]
+fn existing_uppercase_assets_are_not_affected() {
+    let (env, _, contract_id, client) = setup_with_id();
+    seed_asset(&env, &contract_id, "LEGACY", AssetClass::RealEstate, 100, false);
+
+    let info = client.get_asset_info(&Symbol::new(&env, "legacy"));
+    assert_eq!(info.symbol, Symbol::new(&env, "LEGACY"));
+}
+

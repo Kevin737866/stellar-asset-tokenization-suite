@@ -532,3 +532,117 @@ fn consuming_one_proposal_does_not_affect_another() {
     client.execute(&admin, &second);
     assert!(client.consumed(&second));
 }
+
+// ── Issue #376: bounded proposal page query with stable cursor ───────────────
+
+#[test]
+fn list_proposals_empty_returns_empty_page() {
+    let (_env, client, _admin) = harness();
+    let page = client.env.as_contract(&client.address, || {
+        shared_governance::list_proposals(&client.env, 0, 10)
+    });
+    assert_eq!(page.proposals.len(), 0);
+    assert!(page.next_cursor.is_none());
+    assert!(!page.has_more);
+}
+
+#[test]
+fn list_proposals_paginates_with_stable_cursor() {
+    let (env, client, admin) = harness();
+    let payload = payload(&env);
+    for _ in 0..5 {
+        client.propose(&admin, &payload);
+    }
+
+    let p1 = env.as_contract(&client.address, || {
+        shared_governance::list_proposals(&env, 0, 2)
+    });
+    assert_eq!(p1.proposals.len(), 2);
+    assert_eq!(p1.proposals.get(0).unwrap().id, 1);
+    assert_eq!(p1.proposals.get(1).unwrap().id, 2);
+    assert_eq!(p1.next_cursor, Some(2));
+    assert!(p1.has_more);
+
+    // Appending a new proposal mid-traversal must not duplicate or skip items.
+    let sixth = client.propose(&admin, &payload);
+    assert_eq!(sixth, 6);
+
+    let p2 = env.as_contract(&client.address, || {
+        shared_governance::list_proposals(&env, p1.next_cursor.unwrap(), 2)
+    });
+    assert_eq!(p2.proposals.len(), 2);
+    assert_eq!(p2.proposals.get(0).unwrap().id, 3);
+    assert_eq!(p2.proposals.get(1).unwrap().id, 4);
+    assert_eq!(p2.next_cursor, Some(4));
+    assert!(p2.has_more);
+
+    let p3 = env.as_contract(&client.address, || {
+        shared_governance::list_proposals(&env, p2.next_cursor.unwrap(), 2)
+    });
+    assert_eq!(p3.proposals.len(), 2);
+    assert_eq!(p3.proposals.get(0).unwrap().id, 5);
+    assert_eq!(p3.proposals.get(1).unwrap().id, 6);
+    assert!(p3.next_cursor.is_none());
+    assert!(!p3.has_more);
+}
+
+#[test]
+fn list_proposals_clamps_limit_to_max() {
+    let (env, client, admin) = harness();
+    let payload = payload(&env);
+    let total = shared_governance::MAX_PROPOSAL_PAGE_LIMIT + 5;
+    for _ in 0..total {
+        client.propose(&admin, &payload);
+    }
+
+    let first = env.as_contract(&client.address, || {
+        shared_governance::list_proposals(&env, 0, u32::MAX)
+    });
+    assert_eq!(
+        first.proposals.len(),
+        shared_governance::MAX_PROPOSAL_PAGE_LIMIT
+    );
+    assert_eq!(
+        first.next_cursor,
+        Some(shared_governance::MAX_PROPOSAL_PAGE_LIMIT as u64)
+    );
+    assert!(first.has_more);
+
+    let second = env.as_contract(&client.address, || {
+        shared_governance::list_proposals(&env, first.next_cursor.unwrap(), 100)
+    });
+    assert_eq!(second.proposals.len(), 5);
+    assert!(second.next_cursor.is_none());
+    assert!(!second.has_more);
+}
+
+#[test]
+fn list_proposals_cursor_at_or_past_end_returns_empty() {
+    let (env, client, admin) = harness();
+    let payload = payload(&env);
+    client.propose(&admin, &payload);
+    client.propose(&admin, &payload);
+
+    let at_end = env.as_contract(&client.address, || {
+        shared_governance::list_proposals(&env, 2, 10)
+    });
+    assert_eq!(at_end.proposals.len(), 0);
+    assert!(at_end.next_cursor.is_none());
+    assert!(!at_end.has_more);
+
+    let at_max = env.as_contract(&client.address, || {
+        shared_governance::list_proposals(&env, u64::MAX, 10)
+    });
+    assert_eq!(at_max.proposals.len(), 0);
+    assert!(at_max.next_cursor.is_none());
+    assert!(!at_max.has_more);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #8)")]
+fn list_proposals_rejects_zero_limit() {
+    let (env, client, _admin) = harness();
+    env.as_contract(&client.address, || {
+        shared_governance::list_proposals(&env, 0, 0);
+    });
+}
