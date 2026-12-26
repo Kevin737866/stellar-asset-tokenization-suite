@@ -25,6 +25,21 @@ import {
   type RetryEventListener,
 } from './errors';
 import {
+  serializeBigInts,
+  stringifyJSON,
+  parseJSON,
+  type BatchTransactionOperation,
+  type BatchTransactionResult,
+  type TransactionOptions,
+  type RWASDKConfig,
+  type Portfolio,
+  type DeploymentOptions,
+  type SimulationOptions,
+  type SimulationResult,
+  type SimulationEvent,
+  type StorageChange,
+} from './types';
+import {
   DEFAULT_DECIMALS,
   DEFAULT_FEE_RATE,
   DEFAULT_TIMEOUT_SECONDS,
@@ -1247,7 +1262,7 @@ export class StellarRWASDK {
       'dividendDistributor',
       'secondaryMarket',
       'custodyValidator'
-    ];
+    ] as const;
 
     for (const contract of requiredContracts) {
       if (!(this.config.contracts as any)[contract]) {

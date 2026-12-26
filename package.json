@@ -8,7 +8,7 @@
     "build": "tsc",
     "dev": "tsc --watch",
     "test": "jest",
-    "lint": "eslint src --ext .ts",
+    "lint": "eslint sdk/src --ext .ts",
     "clean": "rm -rf dist",
     "cli": "node dist/cli.js",
     "check:doc-links": "node scripts/check-doc-links.js"
