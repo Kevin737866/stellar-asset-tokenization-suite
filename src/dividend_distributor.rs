@@ -1359,7 +1359,7 @@ impl DividendDistributor {
     /// plus protocol fee) recorded in `clm_tot`. Panics with
     /// [`DividendError::DistributionNotFound`] if `distribution_id` does not
     /// exist. Performs no state changes.
-    pub fn get_unclaimed_distribution_balance(env: Env, distribution_id: u64) -> i128 {
+    pub fn get_unclaimed_balance(env: Env, distribution_id: u64) -> i128 {
         let distributions: Map<u64, DividendDistribution> = env
             .storage()
             .instance()
