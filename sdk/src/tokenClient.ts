@@ -69,9 +69,8 @@ export class TokenClient {
   async getBalance(address: Address, options: RequestOptions = {}): Promise<Balance> {
     validateAddress(address, 'address');
     try {
-      const result = await this.contract.call('get_balance', new Address(address.toString()));
       const result = await withRequestOptions(
-        () => this.contract.call('get_balance', new Address(address)) as any,
+        () => this.contract.call('get_balance', new Address(address.toString())) as any,
         options,
         this.config.requestTimeoutMs
       );
@@ -525,17 +524,12 @@ export class TokenClient {
     validateAddress(to, 'to');
     validateAmount(amount, 'amount');
     try {
-      const result = await this.contract.call(
-        'check_transfer_compliance', 
-        new Address(from.toString()), 
-        new Address(to.toString()), 
-        new ScInt(amount, { type: 'i128' })
       const result = await withRequestOptions(
         () => this.contract.call(
           'check_transfer_compliance', 
-          new Address(from), 
-          new Address(to), 
-          new ScInt(amount, xdr.ScValType.ScvI128)
+          new Address(from.toString()), 
+          new Address(to.toString()), 
+          new ScInt(amount, { type: 'i128' })
         ) as any,
         options,
         this.config.requestTimeoutMs

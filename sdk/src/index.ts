@@ -24,7 +24,6 @@ import {
   type RetryConfig,
   type RetryEventListener,
 } from './errors';
-import { serializeBigInts, stringifyJSON, parseJSON } from './types';
 import {
   DEFAULT_DECIMALS,
   DEFAULT_FEE_RATE,
@@ -1004,10 +1003,7 @@ export class StellarRWASDK {
     // Initialize all clients
     this.assetFactory = new AssetFactory(
       config.stellar.serverUrl,
-      config.contracts.assetFactory as unknown as string,
       config.contracts.assetFactory.toString(),
-      config.stellar.passphrase
-      config.contracts.assetFactory,
       config.stellar.passphrase,
       config.requestTimeoutMs
     );
@@ -1015,7 +1011,6 @@ export class StellarRWASDK {
     this.dividendClient = new DividendClient(config);
     this.marketClient = new MarketClient(config);
     this.custodyClient = new CustodyClient(
-      config.contracts.custodyValidator as unknown as string,
       config.contracts.custodyValidator.toString(),
       config.stellar.serverUrl,
       config.stellar.passphrase
@@ -1180,7 +1175,6 @@ export class StellarRWASDK {
     // Reinitialize clients with new config
     this.assetFactory = new AssetFactory(
       this.config.stellar.serverUrl,
-      this.config.contracts.assetFactory as unknown as string,
       this.config.contracts.assetFactory.toString(),
       this.config.stellar.passphrase
     );
@@ -1188,7 +1182,6 @@ export class StellarRWASDK {
     this.dividendClient = new DividendClient(this.config);
     this.marketClient = new MarketClient(this.config);
     this.custodyClient = new CustodyClient(
-      this.config.contracts.custodyValidator as unknown as string,
       this.config.contracts.custodyValidator.toString(),
       this.config.stellar.serverUrl,
       this.config.stellar.passphrase
@@ -1207,8 +1200,6 @@ export class StellarRWASDK {
     protocolVersion: number;
   }> {
     try {
-      const stellarSdk = (await import('stellar-sdk')) as any;
-      const server = new stellarSdk.SorobanRpc.Server(this.config.stellar.serverUrl);
       const server = new ((await import('stellar-sdk')) as any).Server(this.config.stellar.serverUrl);
       const network = await server.network();
       
@@ -1290,7 +1281,6 @@ export class StellarRWASDK {
     }
 
     const executeDeploy = async () => {
-      const deployOptions = options as any;
       try {
         // Step 1: Deploy the RWA token
         const tokenResult = await (this.assetFactory as any).deployRWAToken(

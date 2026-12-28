@@ -223,9 +223,8 @@ export class MarketClient {
   async getOrderBook(tokenAddress: Address, options: RequestOptions = {}): Promise<OrderBook> {
     validateAddress(tokenAddress, 'tokenAddress');
     try {
-      const result = await this.contract.call('get_order_book', new Address(tokenAddress.toString()));
       const result = await withRequestOptions(
-        () => this.contract.call('get_order_book', new Address(tokenAddress)) as any,
+        () => this.contract.call('get_order_book', new Address(tokenAddress.toString())) as any,
         options,
         this.config.requestTimeoutMs
       );
@@ -254,9 +253,8 @@ export class MarketClient {
   async getUserOrders(user: Address, options: RequestOptions = {}): Promise<Order[]> {
     validateAddress(user, 'user');
     try {
-      const result = await this.contract.call('get_user_orders', new Address(user.toString()));
       const result = await withRequestOptions(
-        () => this.contract.call('get_user_orders', new Address(user)) as any,
+        () => this.contract.call('get_user_orders', new Address(user.toString())) as any,
         options,
         this.config.requestTimeoutMs
       );
@@ -275,14 +273,10 @@ export class MarketClient {
     validateAddress(tokenAddress, 'tokenAddress');
     validatePositiveInteger(limit, 'limit');
     try {
-      const result = await this.contract.call(
-        'get_recent_trades', 
-        new Address(tokenAddress.toString()), 
-        new ScInt(limit)
       const result = await withRequestOptions(
         () => this.contract.call(
           'get_recent_trades', 
-          new Address(tokenAddress), 
+          new Address(tokenAddress.toString()), 
           new ScInt(limit)
         ) as any,
         options,

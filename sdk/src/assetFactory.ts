@@ -459,12 +459,9 @@ export class AssetFactory {
    */
   async getAllAssets(options: RequestOptions = {}): Promise<any[]> {
     try {
-      const result = await this.server.getContractData(
-        (this.contract as any).getStellarAccountId(),
-        xdr.ScVal.scvSymbol('registry')
       const result = await withRequestOptions(
         () => this.server.getContractData(
-          this.contract.getStellarAccountId(),
+          (this.contract as any).getStellarAccountId(),
           xdr.ScVal.scvSymbol('registry')
         ),
         options,

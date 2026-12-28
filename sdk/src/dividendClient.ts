@@ -30,7 +30,6 @@ import {
 import { DEFAULT_FEE_RATE, DEFAULT_TIMEOUT_SECONDS, DEFAULT_PAGINATION_LIMIT } from './constants';
 import { createLogger, Logger } from './logger';
 import { validateAddress, validateAmount, validateNonEmptyString, validatePositiveInteger, validateServerUrl, validateRange } from './validation';
-import { validateAddress, validateAmount, validateNonEmptyString, validatePositiveInteger, validateServerUrl, validateRange, validateFutureDate } from './validation';
 import { RequestOptions, withRequestOptions } from './request';
 
 export class DividendClient {
@@ -208,9 +207,8 @@ export class DividendClient {
   async getActiveDistributions(tokenAddress: Address, options: RequestOptions = {}): Promise<DividendDistribution[]> {
     validateAddress(tokenAddress, 'tokenAddress');
     try {
-      const result = await this.contract.call('get_active_distributions', new Address(tokenAddress.toString()));
       const result = await withRequestOptions(
-        () => this.contract.call('get_active_distributions', new Address(tokenAddress)) as any,
+        () => this.contract.call('get_active_distributions', new Address(tokenAddress.toString())) as any,
         options,
         this.config.requestTimeoutMs
       );
@@ -225,15 +223,11 @@ export class DividendClient {
     validatePositiveInteger(distributionId, 'distributionId');
     validateAddress(claimer, 'claimer');
     try {
-      const result = await this.contract.call(
-        'get_claim_info', 
-        new ScInt(distributionId), 
-        new Address(claimer.toString())
       const result = await withRequestOptions(
         () => this.contract.call(
           'get_claim_info', 
           new ScInt(distributionId), 
-          new Address(claimer)
+          new Address(claimer.toString())
         ) as any,
         options,
         this.config.requestTimeoutMs
