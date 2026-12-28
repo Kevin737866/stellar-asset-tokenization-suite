@@ -411,7 +411,10 @@ impl ComplianceRegistry {
             .instance()
             .set(&Symbol::new(&env, "blacklist"), &blacklist);
 
-        // Issue #124: log the blacklist change for regulatory reporting.
+        let list_size = blacklist.len();
+        let timestamp = env.ledger().timestamp();
+
+        // Issue #124: log the denylist change for regulatory reporting.
         Self::log_compliance_event(
             &env,
             Symbol::new(&env, "blacklisted"),
@@ -419,8 +422,12 @@ impl ComplianceRegistry {
             reason.clone(),
         );
 
-        env.events()
-            .publish((Symbol::new(&env, "blacklisted"), address, auth), reason);
+        // Structured denylist event: topic = (action, address, admin),
+        // data = (reason, list_size, timestamp).
+        env.events().publish(
+            (Symbol::new(&env, "blacklisted"), address, auth),
+            (reason, list_size, timestamp),
+        );
     }
 
     pub fn remove_from_blacklist(env: Env, auth: Address, address: Address) {
@@ -449,7 +456,10 @@ impl ComplianceRegistry {
                 .instance()
                 .set(&Symbol::new(&env, "blacklist"), &new_blacklist);
 
-            // Issue #124: log the un-blacklist change for regulatory reporting.
+            let list_size = new_blacklist.len();
+            let timestamp = env.ledger().timestamp();
+
+            // Issue #124: log the denylist removal for regulatory reporting.
             Self::log_compliance_event(
                 &env,
                 Symbol::new(&env, "unblacklisted"),
@@ -457,9 +467,11 @@ impl ComplianceRegistry {
                 Symbol::new(&env, "removed"),
             );
 
+            // Structured denylist event: topic = (action, address, admin),
+            // data = (reason, list_size, timestamp).
             env.events().publish(
                 (Symbol::new(&env, "unblacklisted"), address, auth),
-                Symbol::new(&env, "removed"),
+                (Symbol::new(&env, "removed"), list_size, timestamp),
             );
         }
     }
@@ -480,9 +492,22 @@ impl ComplianceRegistry {
             .instance()
             .set(&Symbol::new(&env, "whitelist"), &whitelist);
 
+        let list_size = whitelist.len();
+        let timestamp = env.ledger().timestamp();
+
+        // Log the allowlist addition for regulatory reporting (mirrors denylist pattern).
+        Self::log_compliance_event(
+            &env,
+            Symbol::new(&env, "whitelisted"),
+            address.clone(),
+            Symbol::new(&env, "added"),
+        );
+
+        // Structured allowlist event: topic = (action, address, admin),
+        // data = (reason, list_size, timestamp).
         env.events().publish(
             (Symbol::new(&env, "whitelisted"), address, auth),
-            Symbol::new(&env, "added"),
+            (Symbol::new(&env, "added"), list_size, timestamp),
         );
     }
 
@@ -511,9 +536,23 @@ impl ComplianceRegistry {
             env.storage()
                 .instance()
                 .set(&Symbol::new(&env, "whitelist"), &new_whitelist);
+
+            let list_size = new_whitelist.len();
+            let timestamp = env.ledger().timestamp();
+
+            // Log the allowlist removal for regulatory reporting (mirrors denylist pattern).
+            Self::log_compliance_event(
+                &env,
+                Symbol::new(&env, "unwhitelisted"),
+                address.clone(),
+                Symbol::new(&env, "removed"),
+            );
+
+            // Structured allowlist event: topic = (action, address, admin),
+            // data = (reason, list_size, timestamp).
             env.events().publish(
                 (Symbol::new(&env, "unwhitelisted"), address, auth),
-                Symbol::new(&env, "removed"),
+                (Symbol::new(&env, "removed"), list_size, timestamp),
             );
         }
     }
@@ -1296,11 +1335,14 @@ impl ComplianceRegistry {
         let compliance_check = Symbol::new(&env, "compliance_check");
         let blacklisted = Symbol::new(&env, "blacklisted");
         let unblacklisted = Symbol::new(&env, "unblacklisted");
+        let whitelisted = Symbol::new(&env, "whitelisted");
+        let unwhitelisted = Symbol::new(&env, "unwhitelisted");
         let suspicious = Symbol::new(&env, "suspicious");
 
         let report_kyc = Symbol::new(&env, "KYC_VERIFICATIONS");
         let report_transfer = Symbol::new(&env, "TRANSFER_ACTIVITY");
         let report_blacklist = Symbol::new(&env, "BLACKLIST_CHANGES");
+        let report_allowlist = Symbol::new(&env, "ALLOWLIST_CHANGES");
         let report_suspicious = Symbol::new(&env, "SUSPICIOUS_ACTIVITY");
 
         for entry in log.iter() {
@@ -1315,6 +1357,8 @@ impl ComplianceRegistry {
                 entry.entry_type == compliance_check
             } else if report_type == report_blacklist {
                 entry.entry_type == blacklisted || entry.entry_type == unblacklisted
+            } else if report_type == report_allowlist {
+                entry.entry_type == whitelisted || entry.entry_type == unwhitelisted
             } else if report_type == report_suspicious {
                 entry.entry_type == suspicious
             } else {
