@@ -70,3 +70,48 @@ export const Networks = {
 export const getLiquidityPoolId = jest.fn().mockReturnValue({
   toString: () => 'mock-pool-id',
 });
+
+export const SorobanRpc = {
+  Server: jest.fn().mockImplementation(() => ({
+    getAccount: jest.fn().mockResolvedValue({ accountId: () => '', sequenceNumber: () => '0' }),
+    sendTransaction: jest.fn(),
+    simulateTransaction: jest.fn(),
+    getContractData: jest.fn(),
+  })),
+};
+
+export class Address {
+  constructor(private readonly value: string) {}
+  toString(): string {
+    return this.value;
+  }
+  toScVal(): any {
+    return { address: this.value };
+  }
+}
+
+export class Contract {
+  constructor(public readonly contractId: string) {}
+  call(..._args: any[]): any {
+    return { toXDR: () => 'mock-op-xdr' };
+  }
+}
+
+export class ScInt {
+  constructor(private readonly value: any) {}
+  toU64(): any {
+    return { value: () => this.value };
+  }
+}
+
+export const xdr = {
+  ScVal: {
+    scvSymbol: (symbol: string) => ({ symbol }),
+  },
+  ScValType: {
+    scvI128: () => ({}),
+  },
+};
+
+export const nativeToScVal = (value: any, opts?: any) => ({ value, opts });
+export const scValToNative = (value: any) => value;

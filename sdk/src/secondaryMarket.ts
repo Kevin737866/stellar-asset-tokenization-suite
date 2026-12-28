@@ -1,12 +1,15 @@
 import { 
-  Server, 
+  SorobanRpc, 
   Address, 
+  Contract,
+  ScInt,
   xdr, 
   TransactionBuilder, 
   Networks, 
   scValToNative, 
   nativeToScVal 
 } from 'stellar-sdk';
+import { InvalidParametersError } from './errors';
 import { RWASDKConfig, TransactionOptions, Order, Trade, OrderBook } from './types';
 import { formatAmount, parseAmount } from './index';
 import { DEFAULT_PAGINATION_LIMIT } from './constants';
@@ -16,15 +19,15 @@ import { validateAddress, validateAmount, validateNonEmptyString, validatePositi
 export class SecondaryMarketClient {
   private config: RWASDKConfig;
   private contractId: string;
-  private server: Server;
+  private server: SorobanRpc.Server;
   private logger: Logger;
 
   constructor(config: RWASDKConfig) {
     validateServerUrl(config.stellar.serverUrl, 'config.stellar.serverUrl');
     validateAddress(config.contracts.secondaryMarket, 'config.contracts.secondaryMarket');
     this.config = config;
-    this.contractId = config.contracts.secondaryMarket;
-    this.server = new Server(config.stellar.serverUrl);
+    this.contractId = config.contracts.secondaryMarket as unknown as string;
+    this.server = new SorobanRpc.Server(config.stellar.serverUrl);
     this.logger = createLogger('SecondaryMarketClient');
   }
 
@@ -105,7 +108,7 @@ export class SecondaryMarketClient {
     try {
       const contract = new Contract(this.contractId);
       const result = await this.server.simulateTransaction(
-        contract.call('get_vwap', new Address(tokenAddress).toScVal())
+        contract.call('get_vwap', new Address(tokenAddress).toScVal()) as any
       );
       return this.extractScValString(result);
     } catch (error) {
@@ -122,7 +125,7 @@ export class SecondaryMarketClient {
           'get_twap',
           new Address(tokenAddress).toScVal(),
           new ScInt(windowSeconds).toU64()
-        )
+        ) as any
       );
       return this.extractScValString(result);
     } catch (error) {
@@ -133,5 +136,17 @@ export class SecondaryMarketClient {
   async getPortfolioValue(user: string): Promise<string> {
     validateAddress(user, 'user');
     return "0";
+  }
+
+  private extractScValString(result: any): string {
+    const retval = result?.result?.retval;
+    if (retval == null) {
+      return '0';
+    }
+    return String(scValToNative(retval));
+  }
+
+  private handleError(error: unknown): Error {
+    return error instanceof Error ? error : new Error(String(error));
   }
 }

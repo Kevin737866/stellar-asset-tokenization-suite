@@ -1,5 +1,7 @@
-import { Server, TransactionBuilder, Networks, Operation, Asset, Keypair, Account } from '@stellar/stellar-base';
-import { Horizon } from '@stellar/stellar-sdk';
+import { TransactionBuilder, Networks, Operation, Asset, Keypair, Account } from '@stellar/stellar-base';
+import { Horizon } from 'stellar-sdk';
+
+const Op: any = Operation;
 import axios from 'axios';
 import BigNumber from 'bignumber.js';
 import { RWASDKError, ContractError, VerificationFailedError, InsufficientBondError } from './errors';
@@ -129,7 +131,7 @@ export interface ProofData {
 }
 
 export class CustodyClient {
-    private server: Server;
+    private server: any;
     private contractId: string;
     private networkPassphrase: string;
     private logger: Logger;
@@ -141,7 +143,7 @@ export class CustodyClient {
     ) {
         validateNonEmptyString(contractId, 'contractId');
         validateServerUrl(serverUrl, 'serverUrl');
-        this.server = new Server(serverUrl);
+        this.server = new Horizon.Server(serverUrl);
         this.contractId = contractId;
         this.networkPassphrase = networkPassphrase;
         this.logger = createLogger('CustodyClient');
@@ -150,7 +152,7 @@ export class CustodyClient {
     async registerCustodian(
         signerKeypair: Keypair,
         profile: CustodianProfile
-    ): Promise<Horizon.SubmitTransactionResponse> {
+    ): Promise<any> {
         validateNonEmptyString(profile.name, 'name');
         validateNonEmptyString(profile.jurisdiction, 'jurisdiction');
         validateNonEmptyString(profile.licenseNumber, 'licenseNumber');
@@ -161,7 +163,7 @@ export class CustodyClient {
         
         const verificationTypes = profile.verificationTypes.map(type => 
             new TransactionBuilder(account, { networkPassphrase: this.networkPassphrase, fee: DEFAULT_FEE_RATE.toString() })
-                .addOperation(Operation.invokeContractFunction({
+                .addOperation(Op.invokeContractFunction({
                     contract: this.contractId,
                     function: 'register_custodian',
                     args: [
@@ -182,7 +184,7 @@ export class CustodyClient {
             networkPassphrase: this.networkPassphrase, 
             fee: DEFAULT_FEE_RATE.toString() 
         })
-            .addOperation(Operation.invokeContractFunction({
+            .addOperation(Op.invokeContractFunction({
                 contract: this.contractId,
                 function: 'register_custodian',
                 args: [
@@ -209,7 +211,7 @@ export class CustodyClient {
         assetId: string,
         proofData: ProofData,
         signatures: string[]
-    ): Promise<Horizon.SubmitTransactionResponse> {
+    ): Promise<any> {
         validateNonEmptyString(assetId, 'assetId');
         this.logger.info('Submitting attestation', { assetId, custodian: signerKeypair.publicKey() });
         const account = await this.server.loadAccount(signerKeypair.publicKey());
@@ -238,7 +240,7 @@ export class CustodyClient {
             networkPassphrase: this.networkPassphrase, 
             fee: DEFAULT_FEE_RATE.toString() 
         })
-            .addOperation(Operation.invokeContractFunction({
+            .addOperation(Op.invokeContractFunction({
                 contract: this.contractId,
                 function: 'submit_attestation',
                 args: [...this.encodeCustodyAttestation(attestation)]
@@ -280,7 +282,7 @@ export class CustodyClient {
             this.logger.info('Asset backing verified', { tokenAddress, isValid });
             return {
                 isValid: isValid,
-                latestAttestation: latestAttestation,
+                latestAttestation: latestAttestation ?? undefined,
                 alerts: relevantAlerts,
                 insuranceStatus: latestAttestation?.insuranceStatus || 'unknown'
             };
@@ -301,7 +303,7 @@ export class CustodyClient {
         reason: string,
         bondAmount: string,
         evidenceHash: string
-    ): Promise<Horizon.SubmitTransactionResponse> {
+    ): Promise<any> {
         validateNonEmptyString(reason, 'reason');
         validateAmount(bondAmount, 'bondAmount');
         this.logger.info('Initiating dispute', { attestationId, challenger: signerKeypair.publicKey(), reason });
@@ -311,7 +313,7 @@ export class CustodyClient {
             networkPassphrase: this.networkPassphrase, 
             fee: DEFAULT_FEE_RATE.toString() 
         })
-            .addOperation(Operation.invokeContractFunction({
+            .addOperation(Op.invokeContractFunction({
                 contract: this.contractId,
                 function: 'dispute_attestation',
                 args: [
@@ -345,7 +347,7 @@ export class CustodyClient {
         assetId: string,
         claimReason: string,
         evidenceHash: string
-    ): Promise<Horizon.SubmitTransactionResponse> {
+    ): Promise<any> {
         validateAddress(assetId, 'assetId');
         validateNonEmptyString(claimReason, 'claimReason');
         validateNonEmptyString(evidenceHash, 'evidenceHash');
@@ -365,7 +367,7 @@ export class CustodyClient {
             networkPassphrase: this.networkPassphrase,
             fee: DEFAULT_FEE_RATE.toString()
         })
-            .addOperation(Operation.invokeContractFunction({
+            .addOperation(Op.invokeContractFunction({
                 contract: this.contractId,
                 function: 'trigger_insurance_claim',
                 args: [

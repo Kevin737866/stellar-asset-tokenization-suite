@@ -13,17 +13,72 @@
 
 import { createLogger, Logger } from './logger';
 import { InvalidParametersError } from './errors';
-import type {
-  StreamEventType,
-  StreamEvent,
-  EventFilter,
-  EventStreamConfig,
-  EventStreamState,
-  EventStreamStatus,
-  EventStreamLifecycleEvent,
-  MinimalWebSocket,
-  WebSocketConstructor,
-} from './types';
+
+export type StreamEventType =
+  | 'Transfer'
+  | 'Trade'
+  | 'DividendClaim'
+  | 'KYCUpdate'
+  | 'CustodyAttestation';
+
+export interface StreamEvent {
+  type: StreamEventType;
+  tokenAddress?: string;
+  userAddress?: string;
+  data: any;
+  timestamp: number;
+  txHash?: string;
+  ledger?: number;
+}
+
+export interface EventFilter {
+  tokenAddress?: string | string[];
+  userAddress?: string | string[];
+}
+
+export interface EventStreamConfig {
+  url: string;
+  protocols?: string | string[];
+  webSocketImpl?: WebSocketConstructor;
+  autoReconnect?: boolean;
+  maxReconnectAttempts?: number;
+  baseReconnectDelayMs?: number;
+  maxReconnectDelayMs?: number;
+  backoffMultiplier?: number;
+  reconnectJitter?: number;
+  heartbeatIntervalMs?: number;
+  heartbeatTimeoutMs?: number;
+  connectTimeoutMs?: number;
+}
+
+export type EventStreamStatus = 'idle' | 'connecting' | 'open' | 'reconnecting' | 'closed';
+
+export interface EventStreamState {
+  status: EventStreamStatus;
+  url: string;
+  reconnectAttempts: number;
+  subscriptionCount: number;
+  lastMessageAt?: number;
+}
+
+export type EventStreamLifecycleEvent =
+  | { type: 'open' }
+  | { type: 'close'; code?: number; reason?: string }
+  | { type: 'error'; error: Error }
+  | { type: 'reconnecting'; attempt: number; delayMs: number }
+  | { type: 'stale' };
+
+export interface MinimalWebSocket {
+  readyState: number;
+  onopen: ((ev?: any) => void) | null;
+  onmessage: ((ev: { data: any }) => void) | null;
+  onerror: ((ev: any) => void) | null;
+  onclose: ((ev: any) => void) | null;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+}
+
+export type WebSocketConstructor = new (url: string, protocols?: any) => MinimalWebSocket;
 
 export const STREAM_EVENT_TYPES: StreamEventType[] = [
   'Transfer',

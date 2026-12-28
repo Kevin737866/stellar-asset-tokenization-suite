@@ -26,3 +26,8 @@ coverage/
 *.profdata
 lcov.info
 cobertura.xml
+
+# Next.js build output
+.next/
+ui/.next/
+*.tsbuildinfo

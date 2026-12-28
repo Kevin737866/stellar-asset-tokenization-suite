@@ -1,0 +1,15 @@
+{
+  "root": true,
+  "parser": "@typescript-eslint/parser",
+  "plugins": ["@typescript-eslint"],
+  "extends": ["eslint:recommended"],
+  "parserOptions": { "ecmaVersion": 2020, "sourceType": "module" },
+  "env": { "node": true, "es2020": true, "jest": true },
+  "ignorePatterns": ["dist/", "node_modules/"],
+  "rules": {
+    "no-unused-vars": "off",
+    "no-unreachable": "off",
+    "no-undef": "off",
+    "no-control-regex": "off"
+  }
+}

@@ -2,14 +2,32 @@
   "compilerOptions": {
     "target": "ES2020",
     "module": "commonjs",
-    "lib": ["ES2020"],
+    "lib": [
+      "ES2020"
+    ],
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true,
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true,
-    "moduleResolution": "node"
+    "moduleResolution": "node",
+    "allowJs": true,
+    "incremental": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "jsx": "preserve",
+    "plugins": [
+      {
+        "name": "next"
+      }
+    ]
   },
-  "include": ["src/components/**/*.ts"],
-  "exclude": ["src/components/__tests__", "node_modules"]
+  "include": [
+    "src/components/**/*.ts",
+    ".next/types/**/*.ts"
+  ],
+  "exclude": [
+    "src/components/__tests__",
+    "node_modules"
+  ]
 }

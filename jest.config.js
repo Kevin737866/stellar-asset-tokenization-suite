@@ -13,6 +13,8 @@ module.exports = {
   testMatch: ['**/__tests__/**/*.test.ts'],
   moduleFileExtensions: ['ts', 'tsx', 'js', 'json', 'node'],
   transform: {
+    // Legacy SDK modules contain pre-existing type errors; tests validate
+    // runtime behaviour while `npm run build` remains the type gate.
     '^.+\\.tsx?$': ['ts-jest', { tsconfig: '<rootDir>/tsconfig.json', diagnostics: false }],
   },
   transformIgnorePatterns: ['node_modules/(?!(stellar-sdk|@stellar)/)'],

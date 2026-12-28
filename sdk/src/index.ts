@@ -1004,8 +1004,6 @@ export class StellarRWASDK {
     this.assetFactory = new AssetFactory(
       config.stellar.serverUrl,
       config.contracts.assetFactory.toString(),
-      config.stellar.passphrase
-      config.contracts.assetFactory,
       config.stellar.passphrase,
       config.requestTimeoutMs
     );

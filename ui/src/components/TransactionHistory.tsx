@@ -7,6 +7,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Badge } from '@/components/ui/badge';
 import { buildTransactionsExport } from './transactionExport';
 import {
+  filterTransactionsByTypeAndDate,
+  validateDateRange,
+} from './transactionFilters';
+import {
   ChevronLeft,
   ChevronRight,
   ArrowUpDown,
@@ -93,30 +97,26 @@ export default function TransactionHistory({ transactions, onOpenExplorer, isLoa
     return Array.from(tokenSet.entries());
   }, [transactions]);
 
+  // Date-range validation: an invalid or reversed range shows an inline
+  // error and no results, instead of silently applying the wrong rows.
+  const dateRangeError = validateDateRange(dateRange.start, dateRange.end);
+
   // Filter transactions
   const filteredTransactions = useMemo(() => {
-    return transactions.filter((tx) => {
-      // Type filter
-      if (filterType !== 'all' && tx.type !== filterType) return false;
+    if (dateRangeError) return [];
 
+    const typeAndDateFiltered = filterTransactionsByTypeAndDate(transactions, {
+      type: filterType,
+      dateFrom: dateRange.start,
+      dateTo: dateRange.end,
+    });
+
+    return typeAndDateFiltered.filter((tx) => {
       // Token filter
       if (filterToken !== 'all' && tx.token !== filterToken) return false;
 
       // Status filter
       if (filterStatus !== 'all' && tx.status !== filterStatus) return false;
-
-      // Date range filter
-      if (dateRange.start) {
-        const txDate = new Date(tx.date);
-        const startDate = new Date(dateRange.start);
-        if (txDate < startDate) return false;
-      }
-      if (dateRange.end) {
-        const txDate = new Date(tx.date);
-        const endDate = new Date(dateRange.end);
-        endDate.setHours(23, 59, 59, 999);
-        if (txDate > endDate) return false;
-      }
 
       // Search query
       if (searchQuery.trim()) {
@@ -132,7 +132,7 @@ export default function TransactionHistory({ transactions, onOpenExplorer, isLoa
 
       return true;
     });
-  }, [transactions, filterType, filterToken, filterStatus, dateRange, searchQuery]);
+  }, [transactions, filterType, filterToken, filterStatus, dateRange, searchQuery, dateRangeError]);
 
   // Sort transactions
   const sortedTransactions = useMemo(() => {
@@ -310,17 +310,19 @@ export default function TransactionHistory({ transactions, onOpenExplorer, isLoa
         <Input
           type="date"
           value={dateRange.start}
-          onChange={(e) => setDateRange((prev) => ({ ...prev, start: e.target.value }))}
+          onChange={(e) => handleFilterChange(setDateRange, { ...dateRange, start: e.target.value })}
           className="w-auto"
           aria-label="Start date"
+          aria-invalid={dateRangeError ? true : undefined}
         />
         <span className="text-gray-400 text-sm">to</span>
         <Input
           type="date"
           value={dateRange.end}
-          onChange={(e) => setDateRange((prev) => ({ ...prev, end: e.target.value }))}
+          onChange={(e) => handleFilterChange(setDateRange, { ...dateRange, end: e.target.value })}
           className="w-auto"
           aria-label="End date"
+          aria-invalid={dateRangeError ? true : undefined}
         />
         {(dateRange.start || dateRange.end) && (
           <Button
@@ -335,6 +337,12 @@ export default function TransactionHistory({ transactions, onOpenExplorer, isLoa
           </Button>
         )}
       </div>
+
+      {dateRangeError && (
+        <p role="alert" className="text-sm text-red-500 dark:text-red-400">
+          {dateRangeError}
+        </p>
+      )}
 
       {/* Results Summary + Export */}
       <div className="flex flex-wrap items-center justify-between gap-2">
