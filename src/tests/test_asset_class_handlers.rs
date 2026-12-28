@@ -232,6 +232,8 @@ fn all_asset_class_configs(env: &Env) -> Vec<AssetConfig> {
             property_management_voting: true,
             insurance_status: true,
             appraisal_value: 500_000,
+            occupancy_status: Symbol::new(env, "occupied"),
+            valuation_date: NOW - DAY,
             legal_document_hash: hash(env),
         },
     ));
@@ -246,6 +248,8 @@ fn all_asset_class_configs(env: &Env) -> Vec<AssetConfig> {
             purity_grade: Symbol::new(env, "999"),
             physical_redemption_window: DAY,
             quality_attestation: Address::generate(env),
+            lot_id: Symbol::new(env, "LOT001"),
+            provenance_reference: BytesN::from_array(env, &[9u8; 32]),
             legal_document_hash: hash(env),
         },
     ));

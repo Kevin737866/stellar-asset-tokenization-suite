@@ -9,6 +9,7 @@ import { ComplianceClient } from './complianceClient';
 import { CustodyClient } from './custody';
 import { CustodyMonitoring } from './custodyMonitoring';
 import {
+  classifySimulationError,
   InvalidParametersError,
   UnauthorizedError,
   RWASDKError,
@@ -18,6 +19,7 @@ import {
   HorizonError,
   parseHorizonError,
   describeHorizonError,
+  isRetryableError,
   defaultRetryConfig,
   type RetryConfig,
   type RetryEventListener,
@@ -30,6 +32,7 @@ import {
   STELLAR_NETWORKS,
 } from './constants';
 import { createLogger, Logger } from './logger';
+import { validateRequestTimeout } from './request';
 import { validateAddress, validateAmount, validateNonEmptyString, validatePositiveInteger, validateServerUrl, validateContractId, validateBoolean, validateEnum, validateRange } from './validation';
 import {
   GasEstimator,
@@ -56,7 +59,26 @@ import type {
   Portfolio,
   DeploymentOptions,
 } from './types';
+import { ErrorCode, serializeBigInts, stringifyJSON, parseJSON } from './types';
 export * from './types';
+
+// ─── Capability / feature support query (Issue #396) ─────────────────────────
+import {
+  SDKCapability,
+  getSdkCapabilities,
+  querySdkCapability,
+  supportsSdkCapability,
+  type CapabilitySupport,
+  type SdkCapabilityReport,
+} from './capabilities';
+export {
+  SDKCapability,
+  getSdkCapabilities,
+  querySdkCapability,
+  supportsSdkCapability,
+  type CapabilitySupport,
+  type SdkCapabilityReport,
+} from './capabilities';
 
 // ─── Custody module exports ───────────────────────────────────────────────────
 export {
@@ -139,6 +161,12 @@ export interface IdempotentTransactionOptions extends TransactionOptions {
    * (defaults to 5 minutes).
    */
   idempotencyTtlMs?: number;
+  /**
+   * Explicit wall-clock timeout in milliseconds for the network submission
+   * call. When exceeded, submission rejects with {@link TransactionTimeoutError}
+   * carrying a recovery state. (Issue #403)
+   */
+  submissionTimeoutMs?: number;
 }
 
 /**
@@ -330,6 +358,224 @@ export class IdempotencyGuard {
   }
 }
 
+// ─── Sequence-number allocation serialization (Issue #402) ──────────────────
+
+/**
+ * Serializes transaction-building work per source account so concurrent
+ * submissions never allocate the same account sequence number.
+ *
+ * Work for the same source runs strictly one task at a time (FIFO), while
+ * work for different sources runs concurrently. A failed task releases the
+ * queue for that source so later submissions are not blocked and no partial
+ * queue state remains.
+ */
+export class SequenceNumberAllocator {
+  private readonly queues: Map<string, Promise<void>> = new Map();
+
+  /**
+   * Run `task` exclusively for `source`. The task can fetch the source
+   * account and build/send its transaction while holding the source lock.
+   *
+   * @throws {InvalidParametersError} when `source` is not a valid Stellar address.
+   */
+  async runExclusive<T>(source: Address | string, task: () => Promise<T> | T): Promise<T> {
+    validateAddress(source, 'source');
+    const key = source.toString();
+
+    const previous = this.queues.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = previous.catch(() => undefined).then(() => gate);
+    this.queues.set(key, tail);
+
+    await previous.catch(() => undefined);
+    try {
+      return await task();
+    } finally {
+      release();
+      if (this.queues.get(key) === tail) {
+        this.queues.delete(key);
+      }
+    }
+  }
+
+  /** Whether a source currently has queued or running work. */
+  isBusy(source: Address | string): boolean {
+    return this.queues.has(source.toString());
+  }
+
+  /** Clear all tracked per-source queues (mainly for tests/shutdown). */
+  clear(): void {
+    this.queues.clear();
+  }
+}
+
+// ─── Transaction timeout and recovery states (Issue #403) ────────────────────
+
+/** Explicit failure states for a transaction submission. (Issue #403) */
+export enum TransactionErrorState {
+  SIMULATION_FAILED = 'SIMULATION_FAILED',
+  SUBMISSION_REJECTED = 'SUBMISSION_REJECTED',
+  TIMEOUT = 'TIMEOUT',
+  UNKNOWN = 'UNKNOWN',
+}
+
+/** Recommended caller action after a failed transaction. (Issue #403) */
+export type TransactionRecoveryAction =
+  | 'retry'
+  | 'poll_status'
+  | 'rebuild_and_retry'
+  | 'none';
+
+/** Machine-readable recovery information attached to failed transactions. */
+export interface TransactionRecoveryInfo {
+  state: TransactionErrorState;
+  timedOut: boolean;
+  retryable: boolean;
+  /** Whether the transaction may already be in flight on the network. */
+  submitted: boolean;
+  transactionHash?: string;
+  timeoutMs?: number;
+  recoveryAction: TransactionRecoveryAction;
+  message: string;
+}
+
+/** Context used to classify a failed transaction submission. */
+export interface TransactionRecoveryContext {
+  submitted?: boolean;
+  transactionHash?: string;
+  timeoutMs?: number;
+  source?: string;
+  operation?: string;
+}
+
+/**
+ * Error raised when a transaction submission exceeds its explicit timeout.
+ * Carries a machine-readable recovery state so callers can decide whether to
+ * retry, poll status, or stop. (Issue #403)
+ */
+export class TransactionTimeoutError extends RWASDKError {
+  public readonly recovery: TransactionRecoveryInfo;
+
+  constructor(
+    message: string,
+    recovery: Partial<TransactionRecoveryInfo> = {},
+    details?: any,
+  ) {
+    const resolved: TransactionRecoveryInfo = {
+      state: TransactionErrorState.TIMEOUT,
+      timedOut: true,
+      retryable: false,
+      submitted: false,
+      recoveryAction: 'retry',
+      message,
+      ...recovery,
+    };
+    super(ErrorCode.TIMEOUT, message, { ...(details ?? {}), recovery: resolved });
+    this.name = 'TransactionTimeoutError';
+    this.recovery = resolved;
+  }
+}
+
+/**
+ * Classify any transaction failure into an explicit error/recovery state.
+ * (Issue #403)
+ */
+export function classifyTransactionRecovery(
+  error: unknown,
+  context: TransactionRecoveryContext = {},
+): TransactionRecoveryInfo {
+  if (error instanceof TransactionTimeoutError) {
+    return { ...error.recovery, ...(context.submitted ? { submitted: true } : {}) };
+  }
+
+  const message = error instanceof Error ? error.message : String(error);
+  const submitted = context.submitted === true;
+  const retryable = typeof isRetryableError === 'function' ? isRetryableError(error) : false;
+
+  let state = TransactionErrorState.UNKNOWN;
+  let recoveryAction: TransactionRecoveryAction = retryable ? 'retry' : 'none';
+
+  if (error instanceof TransactionError) {
+    if (/simulation/i.test(message)) {
+      state = TransactionErrorState.SIMULATION_FAILED;
+      recoveryAction = 'rebuild_and_retry';
+    } else {
+      state = TransactionErrorState.SUBMISSION_REJECTED;
+      recoveryAction = /bad_seq|too_late/i.test(message) ? 'rebuild_and_retry' : retryable ? 'retry' : 'none';
+    }
+  } else if (/timed out|timeout/i.test(message)) {
+    state = TransactionErrorState.TIMEOUT;
+    recoveryAction = submitted ? 'poll_status' : 'retry';
+  }
+
+  return {
+    state,
+    timedOut: state === TransactionErrorState.TIMEOUT,
+    retryable,
+    submitted,
+    ...(context.transactionHash ? { transactionHash: context.transactionHash } : {}),
+    ...(context.timeoutMs ? { timeoutMs: context.timeoutMs } : {}),
+    recoveryAction,
+    message,
+  };
+}
+
+/** Validate an explicit submission timeout in milliseconds. */
+function validateSubmissionTimeout(timeoutMs: unknown): number {
+  if (typeof timeoutMs !== 'number' || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw new InvalidParametersError('submissionTimeoutMs must be a positive finite number');
+  }
+  return timeoutMs;
+}
+
+/**
+ * Run an async transaction operation with an explicit timeout. Rejects with
+ * {@link TransactionTimeoutError} and a recovery state if the timeout elapses.
+ * (Issue #403)
+ */
+export async function withTransactionTimeout<T>(
+  operation: () => Promise<T> | T,
+  timeoutMs: number,
+  context: TransactionRecoveryContext = {},
+): Promise<T> {
+  const ms = validateSubmissionTimeout(timeoutMs);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      Promise.resolve().then(operation),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          const op = context.operation ?? 'submission';
+          const message = context.submitted
+            ? `Transaction ${op} timed out after ${ms}ms; the transaction may still be in flight`
+            : `Transaction ${op} timed out after ${ms}ms`;
+          reject(
+            new TransactionTimeoutError(
+              message,
+              {
+                state: TransactionErrorState.TIMEOUT,
+                timedOut: true,
+                retryable: !context.submitted,
+                submitted: context.submitted === true,
+                ...(context.transactionHash ? { transactionHash: context.transactionHash } : {}),
+                timeoutMs: ms,
+                recoveryAction: context.submitted ? 'poll_status' : 'retry',
+                message,
+              },
+              { source: context.source, timeoutMs: ms, operation: op },
+            ),
+          );
+        }, ms);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 // ─── BatchTransactionBuilder ──────────────────────────────────────────────────
 
 /**
@@ -351,13 +597,15 @@ const BATCH_OVERHEAD_FEE = 1000;
  */
 function normalizeSimulationResult(simulation: any): SimulationResult {
   if (!simulation || typeof simulation !== 'object') {
+    const errorMessage = 'Simulation returned no result';
     return {
       success: false,
       events: [],
       returnValue: null,
       gasUsed: '0',
       storageChanges: [],
-      errorMessage: 'Simulation returned no result',
+      errorMessage,
+      errorCode: classifySimulationError(errorMessage),
     };
   }
 
@@ -386,6 +634,7 @@ function normalizeSimulationResult(simulation: any): SimulationResult {
     gasUsed: String(simulation.cost?.cpuInsns || 0),
     storageChanges,
     errorMessage,
+    errorCode: isSuccess ? undefined : classifySimulationError(errorMessage),
   };
 }
 
@@ -419,17 +668,20 @@ export class BatchTransactionBuilder {
   private readonly networkPassphrase: string;
   private readonly logger: Logger;
   private readonly idempotencyGuard: IdempotencyGuard;
+  private readonly sequenceAllocator: SequenceNumberAllocator;
 
   constructor(
     serverUrl: string,
     networkPassphrase: string,
     idempotencyGuard: IdempotencyGuard = new IdempotencyGuard(),
+    sequenceAllocator: SequenceNumberAllocator = new SequenceNumberAllocator(),
   ) {
     validateServerUrl(serverUrl, 'serverUrl');
     validateNonEmptyString(networkPassphrase, 'networkPassphrase');
     this.serverUrl = serverUrl;
     this.networkPassphrase = networkPassphrase;
     this.idempotencyGuard = idempotencyGuard;
+    this.sequenceAllocator = sequenceAllocator;
     this.logger = createLogger('BatchTransactionBuilder');
   }
 
@@ -542,6 +794,9 @@ export class BatchTransactionBuilder {
     if (txOptions.skipSimulation != null && typeof txOptions.skipSimulation !== 'boolean') {
       throw new InvalidParametersError('txOptions.skipSimulation must be a boolean');
     }
+    if (txOptions.submissionTimeoutMs !== undefined) {
+      validateSubmissionTimeout(txOptions.submissionTimeoutMs);
+    }
 
     const estimatedFee = parseInt(this.estimateGas(), 10);
     const fee = txOptions.fee ?? estimatedFee;
@@ -553,75 +808,96 @@ export class BatchTransactionBuilder {
         estimatedFee,
       });
 
+      let submitted = false;
+      let submittedHash: string | undefined;
       try {
-        const { SorobanRpc, TransactionBuilder, Operation } = await import('stellar-sdk');
-        const server = new SorobanRpc.Server(this.serverUrl);
-        const account = await server.getAccount(source.toString());
+        // Serialize account lookup + build + send per source account so two
+        // concurrent batches never allocate the same sequence number.
+        return await this.sequenceAllocator.runExclusive(source, async () => {
+          const { SorobanRpc, TransactionBuilder, Operation } = await import('stellar-sdk');
+          const server = new SorobanRpc.Server(this.serverUrl);
+          const account = await server.getAccount(source.toString());
 
-        const builder = new TransactionBuilder(account, {
-          fee: fee.toString(),
-          networkPassphrase: this.networkPassphrase,
-        });
+          const builder = new TransactionBuilder(account, {
+            fee: fee.toString(),
+            networkPassphrase: this.networkPassphrase,
+          });
 
-        for (const op of this.operations) {
-          builder.addOperation(
-            Operation.invokeContractFunction({
-              contract: op.contractId,
-              function: op.functionName,
-              args: op.args as any[],
-            }),
-          );
-        }
-
-        const tx = builder
-          .setTimeout(txOptions.timeout ?? DEFAULT_TIMEOUT_SECONDS)
-          .build();
-
-        let simulation: SimulationResult | undefined;
-        if (txOptions.skipSimulation) {
-          simulation = {
-            success: true,
-            events: [],
-            gasUsed: '0',
-            storageChanges: [],
-          };
-        } else if (typeof (server as any).simulateTransaction === 'function') {
-          const rawSimulation = await (server as any).simulateTransaction(tx);
-          simulation = normalizeSimulationResult(rawSimulation);
-          if (!simulation.success) {
-            const simMsg = simulation.errorMessage || 'Transaction simulation failed';
-            throw new TransactionError(
-              `Batch simulation failed: ${simMsg}`,
-              { simulation },
+          for (const op of this.operations) {
+            builder.addOperation(
+              Operation.invokeContractFunction({
+                contract: op.contractId,
+                function: op.functionName,
+                args: op.args as any[],
+              }),
             );
           }
-        }
 
-        const response = await server.sendTransaction(tx);
-        if ((response as any).status === 'ERROR') {
-          throw new TransactionError(
-            `Batch rejected by network: ${JSON.stringify((response as any).errorResult ?? '')}`,
-            simulation ? { simulation } : undefined,
-          );
-        }
+          const tx = builder
+            .setTimeout(txOptions.timeout ?? DEFAULT_TIMEOUT_SECONDS)
+            .build();
 
-        const hash: string = (response as any).hash;
-        const operationResults: BatchTransactionResult['operationResults'] =
-          this.operations.map(op => ({ label: op.label, success: true }));
+          let simulation: SimulationResult | undefined;
+          if (txOptions.skipSimulation) {
+            simulation = {
+              success: true,
+              events: [],
+              gasUsed: '0',
+              storageChanges: [],
+            };
+          } else if (typeof (server as any).simulateTransaction === 'function') {
+            const rawSimulation = await (server as any).simulateTransaction(tx);
+            simulation = normalizeSimulationResult(rawSimulation);
+            if (!simulation.success) {
+              const simMsg = simulation.errorMessage || 'Transaction simulation failed';
+              throw new TransactionError(
+                `Batch simulation failed: ${simMsg}`,
+                { simulation },
+              );
+            }
+          }
 
-        this.logger.info('Batch transaction submitted successfully', {
-          hash,
-          operationCount: this.operations.length,
+          const send = () => server.sendTransaction(tx);
+          const response = txOptions.submissionTimeoutMs !== undefined
+            ? await withTransactionTimeout(
+                () => send(),
+                txOptions.submissionTimeoutMs,
+                {
+                  source: source.toString(),
+                  operation: 'batch submission',
+                  submitted: true,
+                  timeoutMs: txOptions.submissionTimeoutMs,
+                },
+              )
+            : await send();
+
+          if ((response as any).status === 'ERROR') {
+            throw new TransactionError(
+              `Batch rejected by network: ${JSON.stringify((response as any).errorResult ?? '')}`,
+              simulation ? { simulation } : undefined,
+            );
+          }
+
+          const hash: string = (response as any).hash;
+          submitted = true;
+          submittedHash = hash;
+          const operationResults: BatchTransactionResult['operationResults'] =
+            this.operations.map(op => ({ label: op.label, success: true }));
+
+          this.logger.info('Batch transaction submitted successfully', {
+            hash,
+            operationCount: this.operations.length,
+          });
+
+          return {
+            transactionHash: hash,
+            success: true,
+            operationResults,
+            totalFee: fee.toString(),
+            estimatedGas: estimatedFee.toString(),
+            ...(simulation ? { simulation } : {}),
+          };
         });
-
-        return {
-          transactionHash: hash,
-          success: true,
-          operationResults,
-          totalFee: fee.toString(),
-          estimatedGas: estimatedFee.toString(),
-          ...(simulation ? { simulation } : {}),
-        };
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
         const simulation: SimulationResult | undefined = (err as any)?.details?.simulation;
@@ -633,9 +909,24 @@ export class BatchTransactionBuilder {
         const operationResults: BatchTransactionResult['operationResults'] =
           this.operations.map(op => ({ label: op.label, success: false, errorMessage: msg }));
 
+        if (err instanceof TransactionTimeoutError) {
+          throw new TransactionTimeoutError(err.message, {
+            ...err.recovery,
+            ...(submittedHash ? { transactionHash: submittedHash } : {}),
+          }, { operationResults, simulation });
+        }
+
+        const recovery = classifyTransactionRecovery(err, {
+          submitted,
+          transactionHash: submittedHash,
+          timeoutMs: txOptions.submissionTimeoutMs,
+          source: source.toString(),
+          operation: 'batch submission',
+        });
+
         throw new TransactionError(
           `Batch failed — all ${this.operations.length} operations reverted: ${msg}`,
-          simulation ? { operationResults, simulation } : { operationResults },
+          simulation ? { operationResults, simulation, recovery } : { operationResults, recovery },
         );
       }
     };
@@ -693,6 +984,7 @@ export class StellarRWASDK {
 
   private _portfolioCache: Map<string, { data: Portfolio; expiry: number }> = new Map();
   private readonly _idempotencyGuard: IdempotencyGuard = new IdempotencyGuard();
+  private readonly _sequenceAllocator: SequenceNumberAllocator = new SequenceNumberAllocator();
 
   /** Active retry policy for transient network failures (Issue #191). */
   public retryConfig: RetryConfig;
@@ -701,6 +993,9 @@ export class StellarRWASDK {
   constructor(config: RWASDKConfig & { retry?: Partial<RetryConfig> }) {
     validateServerUrl(config.stellar.serverUrl, 'config.stellar.serverUrl');
     validateNonEmptyString(config.stellar.passphrase, 'config.stellar.passphrase');
+    if (config.requestTimeoutMs !== undefined) {
+      validateRequestTimeout(config.requestTimeoutMs);
+    }
     this.config = config;
     this.retryConfig = { ...defaultRetryConfig, ...(config.retry ?? {}) };
     this.logger = createLogger('StellarRWASDK');
@@ -710,13 +1005,18 @@ export class StellarRWASDK {
     this.assetFactory = new AssetFactory(
       config.stellar.serverUrl,
       config.contracts.assetFactory as unknown as string,
+      config.contracts.assetFactory.toString(),
       config.stellar.passphrase
+      config.contracts.assetFactory,
+      config.stellar.passphrase,
+      config.requestTimeoutMs
     );
     this.complianceClient = new ComplianceClient(config);
     this.dividendClient = new DividendClient(config);
     this.marketClient = new MarketClient(config);
     this.custodyClient = new CustodyClient(
       config.contracts.custodyValidator as unknown as string,
+      config.contracts.custodyValidator.toString(),
       config.stellar.serverUrl,
       config.stellar.passphrase
     );
@@ -778,7 +1078,32 @@ export class StellarRWASDK {
       this.config.stellar.serverUrl,
       this.config.stellar.passphrase,
       this._idempotencyGuard,
+      this._sequenceAllocator,
     );
+  }
+
+  /**
+   * Return the SDK capability and feature support report for this instance.
+   * (Issue #396)
+   */
+  getCapabilities(): SdkCapabilityReport {
+    return getSdkCapabilities(this.config.stellar.network);
+  }
+
+  /**
+   * Query support details for one capability. Throws InvalidParametersError
+   * for unknown capability names. (Issue #396)
+   */
+  getCapability(capability: SDKCapability | string): CapabilitySupport {
+    return querySdkCapability(capability);
+  }
+
+  /**
+   * Return whether a capability is supported by this SDK build.
+   * Throws InvalidParametersError for unknown capability names. (Issue #396)
+   */
+  supportsCapability(capability: SDKCapability | string): boolean {
+    return supportsSdkCapability(capability);
   }
 
   /**
@@ -856,6 +1181,7 @@ export class StellarRWASDK {
     this.assetFactory = new AssetFactory(
       this.config.stellar.serverUrl,
       this.config.contracts.assetFactory as unknown as string,
+      this.config.contracts.assetFactory.toString(),
       this.config.stellar.passphrase
     );
     this.complianceClient = new ComplianceClient(this.config);
@@ -863,6 +1189,7 @@ export class StellarRWASDK {
     this.marketClient = new MarketClient(this.config);
     this.custodyClient = new CustodyClient(
       this.config.contracts.custodyValidator as unknown as string,
+      this.config.contracts.custodyValidator.toString(),
       this.config.stellar.serverUrl,
       this.config.stellar.passphrase
     );
@@ -882,6 +1209,7 @@ export class StellarRWASDK {
     try {
       const stellarSdk = (await import('stellar-sdk')) as any;
       const server = new stellarSdk.SorobanRpc.Server(this.config.stellar.serverUrl);
+      const server = new ((await import('stellar-sdk')) as any).Server(this.config.stellar.serverUrl);
       const network = await server.network();
       
       return {
@@ -973,6 +1301,7 @@ export class StellarRWASDK {
 
         // Step 2: Initialize compliance for the token (if needed)
         let complianceHash = '';
+        const deployOptions = options as any;
         if (deployOptions.initializeCompliance) {
           complianceHash = await this.complianceClient.initialize(
             deployer,
@@ -1205,7 +1534,7 @@ export class StellarRWASDK {
     if (!simulation.success) {
       throw new TransactionError(
         `Transaction validation failed: ${simulation.errorMessage}`,
-        { simulation }
+        { simulation, errorCode: simulation.errorCode }
       );
     }
     return simulation;
@@ -1504,6 +1833,7 @@ export function createStellarRWASDK(
     horizonUrl?: string;
     defaultFeeRate?: number;
     defaultTimeout?: number;
+    requestTimeoutMs?: number;
   }
 ): StellarRWASDK {
   const config = STELLAR_NETWORKS[network];
@@ -1517,7 +1847,8 @@ export function createStellarRWASDK(
     },
     contracts,
     defaultFeeRate: options?.defaultFeeRate || DEFAULT_FEE_RATE,
-    defaultTimeout: options?.defaultTimeout || DEFAULT_TIMEOUT_SECONDS
+    defaultTimeout: options?.defaultTimeout || DEFAULT_TIMEOUT_SECONDS,
+    requestTimeoutMs: options?.requestTimeoutMs
   };
 
   return new StellarRWASDK(sdkConfig);
@@ -1575,3 +1906,13 @@ export function parseAmount(amount: string, decimals: number = DEFAULT_DECIMALS)
 // ─── Default export ───────────────────────────────────────────────────────────
 export default StellarRWASDK;
 export { MetricsCollector, ConsoleExporter, PrometheusExporter, NoopExporter, createMetricsCollector } from './telemetry';
+
+// ─── Read-only request options (Issues #391, #392) ───────────────────────────
+export {
+  DEFAULT_REQUEST_TIMEOUT_MS,
+  RequestAbortedError,
+  validateRequestTimeout,
+  resolveRequestTimeout,
+  withRequestOptions,
+  type RequestOptions,
+} from './request';

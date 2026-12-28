@@ -237,6 +237,12 @@ export interface RWASDKConfig {
   };
   defaultFeeRate?: number;
   defaultTimeout?: number;
+  /**
+   * Default timeout, in milliseconds, applied to read-only SDK requests that
+   * do not pass their own `timeoutMs`. Shared by all clients (Issue #391).
+   * Defaults to {@link DEFAULT_REQUEST_TIMEOUT_MS} when omitted.
+   */
+  requestTimeoutMs?: number;
 }
 
 // Transaction Types
@@ -268,6 +274,8 @@ export interface SimulationResult {
   gasUsed: string;
   storageChanges: StorageChange[];
   errorMessage?: string;
+  /** Stable SDK error code when simulation fails (Issue #394). */
+  errorCode?: ErrorCode;
 }
 
 export interface SimulationEvent {
@@ -552,6 +560,7 @@ export enum ErrorCode {
   // Network & connectivity
   NETWORK_ERROR = 'NETWORK_ERROR',
   TIMEOUT = 'TIMEOUT',
+  REQUEST_ABORTED = 'REQUEST_ABORTED',
 
   // Transaction errors
   TRANSACTION_FAILED = 'TRANSACTION_FAILED',
@@ -681,8 +690,14 @@ export enum ErrorCode {
   TX_BAD_SEQ = 'TX_BAD_SEQ',
   TX_MEMO_TOO_LONG = 'TX_MEMO_TOO_LONG',
 
-  // Simulation errors (Issue #208)
+  // Simulation errors (Issue #208, Issue #394)
   SIMULATION_FAILED = 'SIMULATION_FAILED',
+  SIMULATION_NO_RESULT = 'SIMULATION_NO_RESULT',
+  SIMULATION_CONTRACT_ERROR = 'SIMULATION_CONTRACT_ERROR',
+  SIMULATION_HOST_ERROR = 'SIMULATION_HOST_ERROR',
+  SIMULATION_AUTH_ERROR = 'SIMULATION_AUTH_ERROR',
+  SIMULATION_RESOURCE_LIMIT = 'SIMULATION_RESOURCE_LIMIT',
+  SIMULATION_INVALID_TX = 'SIMULATION_INVALID_TX',
 
   // Batch transaction errors
   /** Submitted a batch with zero operations. */

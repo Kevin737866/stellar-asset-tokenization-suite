@@ -4,7 +4,7 @@ use crate::asset_class_handlers::{
 };
 use crate::asset_factory::AssetConfig;
 use soroban_sdk::{
-    contracterror, contracttype, panic_with_error, Address, BytesN, Env, String, Symbol,
+    contracterror, contracttype, panic_with_error, Address, BytesN, Env, String, Symbol, Vec,
 };
 
 /// Issue #171: allowed range for a tokenized property's appraisal value,
@@ -18,6 +18,8 @@ pub enum RealEstateError {
     InvalidLocationOracle = 1,
     InvalidRentalYieldRate = 2,
     AppraisalValueOutOfRange = 3,
+    InvalidOccupancyStatus = 4,
+    InvalidValuationDate = 5,
 }
 
 #[contracttype]
@@ -29,6 +31,12 @@ pub struct RealEstateConfig {
     pub property_management_voting: bool,
     pub insurance_status: bool,
     pub appraisal_value: i128,
+    /// Occupancy state of the property. One of `occupied`, `vacant`, or
+    /// `under_construction` (Issue #378).
+    pub occupancy_status: Symbol,
+    /// Unix timestamp (seconds) at which `appraisal_value` was established.
+    /// Must not be zero or in the future (Issue #378).
+    pub valuation_date: u64,
     /// Issue #384: hash of the legal document backing this asset.
     pub legal_document_hash: BytesN<32>,
 }
@@ -49,6 +57,25 @@ pub fn create_real_estate_config(
         || real_estate_config.appraisal_value > MAX_APPRAISAL_VALUE
     {
         panic_with_error!(&env, RealEstateError::AppraisalValueOutOfRange);
+    }
+
+    // Issue #378: the occupancy status must be one of the known states.
+    let valid_occupancy = Vec::from_array(
+        &env,
+        [
+            Symbol::new(&env, "occupied"),
+            Symbol::new(&env, "vacant"),
+            Symbol::new(&env, "under_construction"),
+        ],
+    );
+    if !valid_occupancy.contains(&real_estate_config.occupancy_status) {
+        panic_with_error!(&env, RealEstateError::InvalidOccupancyStatus);
+    }
+
+    // Issue #378: the appraisal must carry a real, past valuation date.
+    let current_time = env.ledger().timestamp();
+    if real_estate_config.valuation_date == 0 || real_estate_config.valuation_date > current_time {
+        panic_with_error!(&env, RealEstateError::InvalidValuationDate);
     }
 
     validate_metadata_size(&env, base_config.metadata.len(), 100);
@@ -74,6 +101,14 @@ pub fn create_real_estate_config(
     metadata.set(
         Symbol::new(&env, "appraisal_value"),
         String::from_str(&env, &real_estate_config.appraisal_value.to_string()),
+    );
+    metadata.set(
+        Symbol::new(&env, "occupancy_status"),
+        String::from_str(&env, &real_estate_config.occupancy_status.to_string()),
+    );
+    metadata.set(
+        Symbol::new(&env, "valuation_date"),
+        String::from_str(&env, &real_estate_config.valuation_date.to_string()),
     );
     set_legal_document_hash(&env, &mut metadata, &real_estate_config.legal_document_hash);
 

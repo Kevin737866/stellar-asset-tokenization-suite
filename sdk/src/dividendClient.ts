@@ -30,6 +30,8 @@ import {
 import { DEFAULT_FEE_RATE, DEFAULT_TIMEOUT_SECONDS, DEFAULT_PAGINATION_LIMIT } from './constants';
 import { createLogger, Logger } from './logger';
 import { validateAddress, validateAmount, validateNonEmptyString, validatePositiveInteger, validateServerUrl, validateRange } from './validation';
+import { validateAddress, validateAmount, validateNonEmptyString, validatePositiveInteger, validateServerUrl, validateRange, validateFutureDate } from './validation';
+import { RequestOptions, withRequestOptions } from './request';
 
 export class DividendClient {
   private server: any;
@@ -188,10 +190,14 @@ export class DividendClient {
     }
   }
 
-  async getDistribution(distributionId: number): Promise<DividendDistribution> {
+  async getDistribution(distributionId: number, options: RequestOptions = {}): Promise<DividendDistribution> {
     validatePositiveInteger(distributionId, 'distributionId');
     try {
-      const result = await this.contract.call('get_distribution', new ScInt(distributionId));
+      const result = await withRequestOptions(
+        () => this.contract.call('get_distribution', new ScInt(distributionId)) as any,
+        options,
+        this.config.requestTimeoutMs
+      );
       const distribution = this.convertScValToDistribution(result.result);
       return distribution;
     } catch (error) {
@@ -199,10 +205,15 @@ export class DividendClient {
     }
   }
 
-  async getActiveDistributions(tokenAddress: Address): Promise<DividendDistribution[]> {
+  async getActiveDistributions(tokenAddress: Address, options: RequestOptions = {}): Promise<DividendDistribution[]> {
     validateAddress(tokenAddress, 'tokenAddress');
     try {
       const result = await this.contract.call('get_active_distributions', new Address(tokenAddress.toString()));
+      const result = await withRequestOptions(
+        () => this.contract.call('get_active_distributions', new Address(tokenAddress)) as any,
+        options,
+        this.config.requestTimeoutMs
+      );
       const distributions = this.convertScValToDistributionArray(result.result);
       return distributions;
     } catch (error) {
@@ -210,7 +221,7 @@ export class DividendClient {
     }
   }
 
-  async getClaimInfo(distributionId: number, claimer: Address): Promise<ClaimInfo | null> {
+  async getClaimInfo(distributionId: number, claimer: Address, options: RequestOptions = {}): Promise<ClaimInfo | null> {
     validatePositiveInteger(distributionId, 'distributionId');
     validateAddress(claimer, 'claimer');
     try {
@@ -218,6 +229,14 @@ export class DividendClient {
         'get_claim_info', 
         new ScInt(distributionId), 
         new Address(claimer.toString())
+      const result = await withRequestOptions(
+        () => this.contract.call(
+          'get_claim_info', 
+          new ScInt(distributionId), 
+          new Address(claimer)
+        ) as any,
+        options,
+        this.config.requestTimeoutMs
       );
       
       if (result.result == null) {

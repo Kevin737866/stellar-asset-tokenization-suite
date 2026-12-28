@@ -37,7 +37,7 @@ Pure helpers in `transactionExport.ts`:
   returns a header-only CSV with `rowCount: 0`.
 - Non-array input throws an explicit error (`expected an array`).
 - Export is a local download: it never signs, sends, or changes chain state.
-  It only reads the rows already shown to the user in this browser session.
+  It only reads the rows already shown to the user in this browser session..
 - If the browser download is unavailable or fails, the component keeps the
   table unchanged and shows an inline alert (`role="alert"`).
 

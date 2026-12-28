@@ -2756,12 +2756,46 @@ fn order_book_depth_aggregates_bids_within_range() {
     verify_kyc(&t, &buyer);
 
     // Bids at 100 (20 RWA), 90 (30 RWA), 80 (40 RWA), 50 (10 RWA — out of 10% range).
-    t.market.place_order(&buyer, &t.token.address, &Symbol::new(&t.env, "buy"), &100i128, &20i128, &future_expiry(&t.env), &0i128);
-    t.market.place_order(&buyer, &t.token.address, &Symbol::new(&t.env, "buy"), &90i128, &30i128, &future_expiry(&t.env), &0i128);
-    t.market.place_order(&buyer, &t.token.address, &Symbol::new(&t.env, "buy"), &80i128, &40i128, &future_expiry(&t.env), &0i128);
-    t.market.place_order(&buyer, &t.token.address, &Symbol::new(&t.env, "buy"), &50i128, &10i128, &future_expiry(&t.env), &0i128);
+    t.market.place_order(
+        &buyer,
+        &t.token.address,
+        &Symbol::new(&t.env, "buy"),
+        &100i128,
+        &20i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+    t.market.place_order(
+        &buyer,
+        &t.token.address,
+        &Symbol::new(&t.env, "buy"),
+        &90i128,
+        &30i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+    t.market.place_order(
+        &buyer,
+        &t.token.address,
+        &Symbol::new(&t.env, "buy"),
+        &80i128,
+        &40i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+    t.market.place_order(
+        &buyer,
+        &t.token.address,
+        &Symbol::new(&t.env, "buy"),
+        &50i128,
+        &10i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
 
-    let depth = t.market.get_order_book_depth(&t.token.address, &Symbol::new(&t.env, "buy"), &1000u64);
+    let depth =
+        t.market
+            .get_order_book_depth(&t.token.address, &Symbol::new(&t.env, "buy"), &1000u64);
     assert_eq!(depth.best_price, 100);
     // 10% of 100 = 10, so min price = 90. Levels at 100 and 90 are in range.
     assert_eq!(depth.total_amount, 50); // 20 + 30
@@ -2777,12 +2811,46 @@ fn order_book_depth_aggregates_asks_within_range() {
     verify_kyc(&t, &seller);
 
     // Asks at 100 (20 RWA), 110 (30 RWA), 120 (40 RWA), 200 (10 RWA — out of 10% range).
-    t.market.place_order(&seller, &t.token.address, &Symbol::new(&t.env, "sell"), &100i128, &20i128, &future_expiry(&t.env), &0i128);
-    t.market.place_order(&seller, &t.token.address, &Symbol::new(&t.env, "sell"), &110i128, &30i128, &future_expiry(&t.env), &0i128);
-    t.market.place_order(&seller, &t.token.address, &Symbol::new(&t.env, "sell"), &120i128, &40i128, &future_expiry(&t.env), &0i128);
-    t.market.place_order(&seller, &t.token.address, &Symbol::new(&t.env, "sell"), &200i128, &10i128, &future_expiry(&t.env), &0i128);
+    t.market.place_order(
+        &seller,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &100i128,
+        &20i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+    t.market.place_order(
+        &seller,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &110i128,
+        &30i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+    t.market.place_order(
+        &seller,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &120i128,
+        &40i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+    t.market.place_order(
+        &seller,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &200i128,
+        &10i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
 
-    let depth = t.market.get_order_book_depth(&t.token.address, &Symbol::new(&t.env, "sell"), &1000u64);
+    let depth =
+        t.market
+            .get_order_book_depth(&t.token.address, &Symbol::new(&t.env, "sell"), &1000u64);
     assert_eq!(depth.best_price, 100);
     // 10% of 100 = 10, so max price = 110. Levels at 100 and 110 are in range.
     assert_eq!(depth.total_amount, 50); // 20 + 30
@@ -2793,7 +2861,9 @@ fn order_book_depth_aggregates_asks_within_range() {
 #[test]
 fn order_book_depth_empty_book() {
     let t = setup();
-    let depth = t.market.get_order_book_depth(&t.token.address, &Symbol::new(&t.env, "buy"), &1000u64);
+    let depth =
+        t.market
+            .get_order_book_depth(&t.token.address, &Symbol::new(&t.env, "buy"), &1000u64);
     assert_eq!(depth.best_price, 0);
     assert_eq!(depth.total_amount, 0);
     assert_eq!(depth.order_count, 0);
@@ -2809,4 +2879,797 @@ fn order_book_depth_invalid_side_rejected() {
         &1000u64,
     );
     assert!(res.is_err());
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Issue #352: immediate-or-cancel order semantics
+// ═══════════════════════════════════════════════════════════════════════════════
+
+#[test]
+fn ioc_order_fills_available_and_cancels_remainder() {
+    let t = setup();
+    let buyer = Address::generate(&t.env);
+    let seller = Address::generate(&t.env);
+    let base_admin = StellarAssetClient::new(&t.env, &t.base_token.address);
+    base_admin.mint(&buyer, &1_000_000i128);
+    t.token.transfer(&t.admin, &seller, &100i128);
+    verify_kyc(&t, &buyer);
+    verify_kyc(&t, &seller);
+
+    t.market.place_order(
+        &seller,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &10i128,
+        &50i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+
+    let filled = t.market.place_ioc_order(
+        &buyer,
+        &t.token.address,
+        &Symbol::new(&t.env, "buy"),
+        &10i128,
+        &100i128,
+    );
+    assert_eq!(filled, 50);
+    assert_eq!(t.token.get_balance(&buyer).amount, 50);
+
+    // The unfilled 50 must be cancelled, not left resting on the book.
+    let book = t.market.get_order_book(&t.token.address);
+    assert_eq!(book.asks.len(), 0);
+    assert_eq!(book.bids.len(), 0);
+}
+
+#[test]
+fn ioc_order_without_matching_price_returns_zero() {
+    let t = setup();
+    let buyer = Address::generate(&t.env);
+    let seller = Address::generate(&t.env);
+    let base_admin = StellarAssetClient::new(&t.env, &t.base_token.address);
+    base_admin.mint(&buyer, &1_000_000i128);
+    t.token.transfer(&t.admin, &seller, &100i128);
+    verify_kyc(&t, &buyer);
+    verify_kyc(&t, &seller);
+
+    t.market.place_order(
+        &seller,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &20i128,
+        &50i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+
+    let filled = t.market.place_ioc_order(
+        &buyer,
+        &t.token.address,
+        &Symbol::new(&t.env, "buy"),
+        &10i128,
+        &50i128,
+    );
+    assert_eq!(filled, 0);
+    assert_eq!(t.token.get_balance(&buyer).amount, 0);
+    // The resting ask is untouched.
+    assert_eq!(t.market.get_order_book(&t.token.address).asks.len(), 1);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Issue #353: quote-only price impact preview
+// ═══════════════════════════════════════════════════════════════════════════════
+
+#[test]
+fn quote_trade_previews_multi_level_fill_without_changing_state() {
+    let t = setup();
+    let seller = Address::generate(&t.env);
+    let buyer = Address::generate(&t.env);
+    let base_admin = StellarAssetClient::new(&t.env, &t.base_token.address);
+    base_admin.mint(&buyer, &1_000_000i128);
+    t.token.transfer(&t.admin, &seller, &200i128);
+    verify_kyc(&t, &seller);
+
+    t.market.place_order(
+        &seller,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &10i128,
+        &50i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+    t.market.place_order(
+        &seller,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &12i128,
+        &50i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+
+    let quote = t.market.quote_trade(
+        &t.token.address,
+        &Symbol::new(&t.env, "buy"),
+        &100i128,
+        &12i128,
+    );
+    assert_eq!(quote.requested_amount, 100);
+    assert_eq!(quote.fillable_amount, 100);
+    assert_eq!(quote.total_value, 1100);
+    assert_eq!(quote.average_price, 11);
+    assert_eq!(quote.best_price, 10);
+    assert_eq!(quote.worst_price, 12);
+    assert_eq!(quote.price_impact_bps, 1000);
+    assert!(quote.fully_filled);
+
+    // Quote-only: no balances or book state changed.
+    assert_eq!(t.token.get_balance(&buyer).amount, 0);
+    let book = t.market.get_order_book(&t.token.address);
+    assert_eq!(book.asks.len(), 2);
+}
+
+#[test]
+fn quote_trade_respects_limit_price_and_reports_partial() {
+    let t = setup();
+    let seller = Address::generate(&t.env);
+    t.token.transfer(&t.admin, &seller, &200i128);
+    verify_kyc(&t, &seller);
+
+    t.market.place_order(
+        &seller,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &10i128,
+        &50i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+    t.market.place_order(
+        &seller,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &20i128,
+        &50i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+
+    let quote = t.market.quote_trade(
+        &t.token.address,
+        &Symbol::new(&t.env, "buy"),
+        &100i128,
+        &10i128,
+    );
+    assert_eq!(quote.fillable_amount, 50);
+    assert_eq!(quote.total_value, 500);
+    assert_eq!(quote.average_price, 10);
+    assert_eq!(quote.worst_price, 10);
+    assert_eq!(quote.price_impact_bps, 0);
+    assert!(!quote.fully_filled);
+}
+
+#[test]
+fn quote_trade_rejects_invalid_inputs() {
+    let t = setup();
+    let res = t.market.try_quote_trade(
+        &t.token.address,
+        &Symbol::new(&t.env, "buy"),
+        &0i128,
+        &10i128,
+    );
+    assert!(res.is_err());
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Issue #354: maximum slippage bound for marketable orders
+// ═══════════════════════════════════════════════════════════════════════════════
+
+#[test]
+fn market_order_with_slippage_fills_within_bound() {
+    let t = setup();
+    let buyer = Address::generate(&t.env);
+    let seller = Address::generate(&t.env);
+    let base_admin = StellarAssetClient::new(&t.env, &t.base_token.address);
+    base_admin.mint(&buyer, &1_000_000i128);
+    t.token.transfer(&t.admin, &seller, &100i128);
+    verify_kyc(&t, &buyer);
+    verify_kyc(&t, &seller);
+
+    t.market.place_order(
+        &seller,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &11i128,
+        &100i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+
+    // Reference 10 with 10% max slippage allows up to 11.
+    let filled = t.market.place_market_order_with_slippage(
+        &buyer,
+        &t.token.address,
+        &Symbol::new(&t.env, "buy"),
+        &100i128,
+        &10i128,
+        &1000i64,
+    );
+    assert_eq!(filled, 100);
+    assert_eq!(t.token.get_balance(&buyer).amount, 100);
+}
+
+#[test]
+fn market_order_with_slippage_rejects_move_beyond_bound() {
+    let t = setup();
+    let buyer = Address::generate(&t.env);
+    let seller = Address::generate(&t.env);
+    let base_admin = StellarAssetClient::new(&t.env, &t.base_token.address);
+    base_admin.mint(&buyer, &1_000_000i128);
+    t.token.transfer(&t.admin, &seller, &100i128);
+    verify_kyc(&t, &buyer);
+    verify_kyc(&t, &seller);
+
+    t.market.place_order(
+        &seller,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &12i128,
+        &100i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+
+    // Reference 10 with 10% max slippage allows only up to 11.
+    let res = t.market.try_place_market_order_with_slippage(
+        &buyer,
+        &t.token.address,
+        &Symbol::new(&t.env, "buy"),
+        &100i128,
+        &10i128,
+        &1000i64,
+    );
+    assert!(res.is_err());
+    assert_eq!(t.token.get_balance(&buyer).amount, 0);
+}
+
+#[test]
+fn market_order_with_slippage_rejects_invalid_bps() {
+    let t = setup();
+    let buyer = Address::generate(&t.env);
+    let res = t.market.try_place_market_order_with_slippage(
+        &buyer,
+        &t.token.address,
+        &Symbol::new(&t.env, "buy"),
+        &100i128,
+        &10i128,
+        &10001i64,
+    );
+    assert!(res.is_err());
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Issue #355: partial-fill cancellation releases only the remaining reserve
+// ═══════════════════════════════════════════════════════════════════════════════
+
+#[test]
+fn cancel_partially_filled_buy_refunds_only_remaining_reserve() {
+    let t = setup();
+    let buyer = Address::generate(&t.env);
+    let seller = Address::generate(&t.env);
+    let base_admin = StellarAssetClient::new(&t.env, &t.base_token.address);
+    base_admin.mint(&buyer, &10_000i128);
+    t.token.transfer(&t.admin, &seller, &100i128);
+    verify_kyc(&t, &buyer);
+    verify_kyc(&t, &seller);
+
+    let order_id = t.market.place_order(
+        &buyer,
+        &t.token.address,
+        &Symbol::new(&t.env, "buy"),
+        &10i128,
+        &100i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+    assert_eq!(t.base_token.balance(&buyer), 9_000);
+
+    t.market.fill_order(&seller, &order_id, &40i128);
+    assert_eq!(t.token.get_balance(&buyer).amount, 40);
+
+    t.market.cancel_order(&buyer, &order_id);
+    // 1000 escrowed, 400 spent on the fill, only the 600 remaining is refunded.
+    assert_eq!(t.base_token.balance(&buyer), 9_600);
+    assert!(t.market.try_cancel_order(&buyer, &order_id).is_err());
+}
+
+#[test]
+fn cancel_partially_filled_sell_refunds_only_remaining_tokens() {
+    let t = setup();
+    let buyer = Address::generate(&t.env);
+    let seller = Address::generate(&t.env);
+    let base_admin = StellarAssetClient::new(&t.env, &t.base_token.address);
+    base_admin.mint(&buyer, &10_000i128);
+    t.token.transfer(&t.admin, &seller, &100i128);
+    verify_kyc(&t, &buyer);
+    verify_kyc(&t, &seller);
+
+    let order_id = t.market.place_order(
+        &seller,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &10i128,
+        &100i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+    assert_eq!(t.token.get_balance(&seller).amount, 0);
+
+    t.market.fill_order(&buyer, &order_id, &40i128);
+    assert_eq!(t.token.get_balance(&buyer).amount, 40);
+
+    t.market.cancel_order(&seller, &order_id);
+    // Only the unfilled 60 tokens return to the seller.
+    assert_eq!(t.token.get_balance(&seller).amount, 60);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Issue #348: price-time priority for equal-price resting orders
+// ═══════════════════════════════════════════════════════════════════════════════
+
+#[test]
+fn equal_price_bids_fill_in_arrival_order() {
+    let t = setup();
+    let first = Address::generate(&t.env);
+    let second = Address::generate(&t.env);
+    let seller = Address::generate(&t.env);
+    let base_admin = StellarAssetClient::new(&t.env, &t.base_token.address);
+    base_admin.mint(&first, &10_000i128);
+    base_admin.mint(&second, &10_000i128);
+    t.token.transfer(&t.admin, &seller, &100i128);
+    verify_kyc(&t, &first);
+    verify_kyc(&t, &second);
+    verify_kyc(&t, &seller);
+
+    // Both bids sit at the same price; the first one to arrive must fill first.
+    let first_bid = t.market.place_order(
+        &first,
+        &t.token.address,
+        &Symbol::new(&t.env, "buy"),
+        &100i128,
+        &40i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+    let second_bid = t.market.place_order(
+        &second,
+        &t.token.address,
+        &Symbol::new(&t.env, "buy"),
+        &100i128,
+        &40i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+
+    // A market sell of 40 must take the oldest bid, not the newer one.
+    t.market.place_market_order(
+        &seller,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &40i128,
+        &90i128,
+    );
+    assert_eq!(t.token.get_balance(&first).amount, 40);
+    assert_eq!(t.token.get_balance(&second).amount, 0);
+    assert_eq!(
+        t.market.get_best_bid(&t.token.address).unwrap().order_id,
+        second_bid
+    );
+    assert!(t.market.try_cancel_order(&first, &first_bid).is_err());
+}
+
+#[test]
+fn price_priority_wins_before_time_priority() {
+    let t = setup();
+    let early = Address::generate(&t.env);
+    let late = Address::generate(&t.env);
+    let seller = Address::generate(&t.env);
+    let base_admin = StellarAssetClient::new(&t.env, &t.base_token.address);
+    base_admin.mint(&early, &10_000i128);
+    base_admin.mint(&late, &10_000i128);
+    t.token.transfer(&t.admin, &seller, &100i128);
+    verify_kyc(&t, &early);
+    verify_kyc(&t, &late);
+    verify_kyc(&t, &seller);
+
+    // The older bid is worse-priced, so the newer, higher bid must fill first.
+    let early_bid = t.market.place_order(
+        &early,
+        &t.token.address,
+        &Symbol::new(&t.env, "buy"),
+        &90i128,
+        &40i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+    let late_bid = t.market.place_order(
+        &late,
+        &t.token.address,
+        &Symbol::new(&t.env, "buy"),
+        &100i128,
+        &40i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+
+    t.market.place_market_order(
+        &seller,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &40i128,
+        &90i128,
+    );
+    assert_eq!(t.token.get_balance(&late).amount, 40);
+    assert_eq!(t.token.get_balance(&early).amount, 0);
+    assert_eq!(
+        t.market.get_best_bid(&t.token.address).unwrap().order_id,
+        early_bid
+    );
+    assert!(t.market.try_cancel_order(&late, &late_bid).is_err());
+}
+
+#[test]
+fn partial_fill_keeps_resting_time_priority() {
+    let t = setup();
+    let buyer = Address::generate(&t.env);
+    let first_seller = Address::generate(&t.env);
+    let second_seller = Address::generate(&t.env);
+    let base_admin = StellarAssetClient::new(&t.env, &t.base_token.address);
+    base_admin.mint(&buyer, &1_000_000i128);
+    t.token.transfer(&t.admin, &first_seller, &40i128);
+    t.token.transfer(&t.admin, &second_seller, &60i128);
+    verify_kyc(&t, &buyer);
+    verify_kyc(&t, &first_seller);
+    verify_kyc(&t, &second_seller);
+
+    let first_ask = t.market.place_order(
+        &first_seller,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &100i128,
+        &40i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+    t.market.place_order(
+        &second_seller,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &100i128,
+        &60i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+
+    // First IOC takes 20 of the oldest ask, leaving it 20 short at the front.
+    let filled = t.market.place_ioc_order(
+        &buyer,
+        &t.token.address,
+        &Symbol::new(&t.env, "buy"),
+        &100i128,
+        &20i128,
+    );
+    assert_eq!(filled, 20);
+    assert_eq!(t.token.get_balance(&buyer).amount, 20);
+
+    // Second IOC must clear the oldest ask's remainder before touching the
+    // newer ask: 20 from the first order plus 10 from the second.
+    let filled = t.market.place_ioc_order(
+        &buyer,
+        &t.token.address,
+        &Symbol::new(&t.env, "buy"),
+        &100i128,
+        &30i128,
+    );
+    assert_eq!(filled, 30);
+    assert_eq!(t.token.get_balance(&buyer).amount, 50);
+
+    // The first ask is fully consumed and no longer cancellable.
+    assert!(t
+        .market
+        .try_cancel_order(&first_seller, &first_ask)
+        .is_err());
+    let book = t.market.get_order_book(&t.token.address);
+    let asks = book.asks.get(0).unwrap();
+    assert_eq!(asks.order_count, 1);
+    assert_eq!(asks.total_amount, 50);
+}
+
+#[test]
+fn equal_price_asks_fill_in_arrival_order() {
+    let t = setup();
+    let buyer = Address::generate(&t.env);
+    let first_seller = Address::generate(&t.env);
+    let second_seller = Address::generate(&t.env);
+    let base_admin = StellarAssetClient::new(&t.env, &t.base_token.address);
+    base_admin.mint(&buyer, &1_000_000i128);
+    t.token.transfer(&t.admin, &first_seller, &40i128);
+    t.token.transfer(&t.admin, &second_seller, &40i128);
+    verify_kyc(&t, &buyer);
+    verify_kyc(&t, &first_seller);
+    verify_kyc(&t, &second_seller);
+
+    let first_ask = t.market.place_order(
+        &first_seller,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &100i128,
+        &40i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+    let second_ask = t.market.place_order(
+        &second_seller,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &100i128,
+        &40i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+
+    let filled = t.market.place_market_order(
+        &buyer,
+        &t.token.address,
+        &Symbol::new(&t.env, "buy"),
+        &40i128,
+        &110i128,
+    );
+    assert_eq!(filled, 40);
+    assert_eq!(
+        t.market.get_best_ask(&t.token.address).unwrap().order_id,
+        second_ask
+    );
+    assert!(t
+        .market
+        .try_cancel_order(&first_seller, &first_ask)
+        .is_err());
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Issue #351: fill-or-kill order semantics
+// ═══════════════════════════════════════════════════════════════════════════════
+
+#[test]
+fn fok_order_fills_completely_across_levels() {
+    let t = setup();
+    let buyer = Address::generate(&t.env);
+    let cheap = Address::generate(&t.env);
+    let pricey = Address::generate(&t.env);
+    let base_admin = StellarAssetClient::new(&t.env, &t.base_token.address);
+    base_admin.mint(&buyer, &1_000_000i128);
+    t.token.transfer(&t.admin, &cheap, &40i128);
+    t.token.transfer(&t.admin, &pricey, &60i128);
+    verify_kyc(&t, &buyer);
+    verify_kyc(&t, &cheap);
+    verify_kyc(&t, &pricey);
+
+    let cheap_ask = t.market.place_order(
+        &cheap,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &100i128,
+        &40i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+    let pricey_ask = t.market.place_order(
+        &pricey,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &110i128,
+        &60i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+
+    let filled = t.market.place_fill_or_kill_order(
+        &buyer,
+        &t.token.address,
+        &Symbol::new(&t.env, "buy"),
+        &110i128,
+        &100i128,
+    );
+    assert_eq!(filled, 100);
+    assert_eq!(t.token.get_balance(&buyer).amount, 100);
+    // Both asks are consumed and nothing rests on the book.
+    assert_eq!(t.market.get_order_book(&t.token.address).asks.len(), 0);
+    assert!(t.market.try_cancel_order(&cheap, &cheap_ask).is_err());
+    assert!(t.market.try_cancel_order(&pricey, &pricey_ask).is_err());
+}
+
+#[test]
+fn fok_order_with_insufficient_liquidity_changes_nothing() {
+    let t = setup();
+    let buyer = Address::generate(&t.env);
+    let seller = Address::generate(&t.env);
+    let base_admin = StellarAssetClient::new(&t.env, &t.base_token.address);
+    base_admin.mint(&buyer, &1_000_000i128);
+    t.token.transfer(&t.admin, &seller, &40i128);
+    verify_kyc(&t, &buyer);
+    verify_kyc(&t, &seller);
+
+    let ask = t.market.place_order(
+        &seller,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &100i128,
+        &40i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+    let buyer_base_before = t.base_token.balance(&buyer);
+
+    // Only 40 is available, so a 100-unit fill-or-kill must be rejected whole.
+    assert_market_error(
+        t.market.try_place_fill_or_kill_order(
+            &buyer,
+            &t.token.address,
+            &Symbol::new(&t.env, "buy"),
+            &100i128,
+            &100i128,
+        ),
+        MarketError::FillOrKillNotFillable,
+    );
+
+    // No partial fill, no escrow: balances and the book are untouched.
+    assert_eq!(t.token.get_balance(&buyer).amount, 0);
+    assert_eq!(t.base_token.balance(&buyer), buyer_base_before);
+    assert_eq!(
+        t.market.get_best_ask(&t.token.address).unwrap().order_id,
+        ask
+    );
+    assert_eq!(t.market.get_order_book(&t.token.address).asks.len(), 1);
+}
+
+#[test]
+fn fok_order_respects_limit_price() {
+    let t = setup();
+    let buyer = Address::generate(&t.env);
+    let cheap = Address::generate(&t.env);
+    let pricey = Address::generate(&t.env);
+    let base_admin = StellarAssetClient::new(&t.env, &t.base_token.address);
+    base_admin.mint(&buyer, &1_000_000i128);
+    t.token.transfer(&t.admin, &cheap, &40i128);
+    t.token.transfer(&t.admin, &pricey, &100i128);
+    verify_kyc(&t, &buyer);
+    verify_kyc(&t, &cheap);
+    verify_kyc(&t, &pricey);
+
+    t.market.place_order(
+        &cheap,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &100i128,
+        &40i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+    t.market.place_order(
+        &pricey,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &120i128,
+        &100i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+
+    // Only the 40 units at 100 sit inside the 110 limit.
+    assert_market_error(
+        t.market.try_place_fill_or_kill_order(
+            &buyer,
+            &t.token.address,
+            &Symbol::new(&t.env, "buy"),
+            &110i128,
+            &100i128,
+        ),
+        MarketError::FillOrKillNotFillable,
+    );
+    assert_eq!(t.token.get_balance(&buyer).amount, 0);
+}
+
+#[test]
+fn fok_order_does_not_count_own_resting_liquidity() {
+    let t = setup();
+    let maker = Address::generate(&t.env);
+    let base_admin = StellarAssetClient::new(&t.env, &t.base_token.address);
+    base_admin.mint(&maker, &1_000_000i128);
+    t.token.transfer(&t.admin, &maker, &100i128);
+    verify_kyc(&t, &maker);
+
+    let own_ask = t.market.place_order(
+        &maker,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &100i128,
+        &100i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+
+    // A self-trade is never allowed, so the maker's own ask cannot satisfy it.
+    assert_market_error(
+        t.market.try_place_fill_or_kill_order(
+            &maker,
+            &t.token.address,
+            &Symbol::new(&t.env, "buy"),
+            &100i128,
+            &100i128,
+        ),
+        MarketError::FillOrKillNotFillable,
+    );
+    assert_eq!(
+        t.market.get_best_ask(&t.token.address).unwrap().order_id,
+        own_ask
+    );
+}
+
+#[test]
+fn fok_order_rejects_invalid_inputs() {
+    let t = setup();
+    let buyer = Address::generate(&t.env);
+    let seller = Address::generate(&t.env);
+    let base_admin = StellarAssetClient::new(&t.env, &t.base_token.address);
+    base_admin.mint(&buyer, &1_000_000i128);
+    t.token.transfer(&t.admin, &seller, &100i128);
+    verify_kyc(&t, &buyer);
+    verify_kyc(&t, &seller);
+
+    t.market.place_order(
+        &seller,
+        &t.token.address,
+        &Symbol::new(&t.env, "sell"),
+        &100i128,
+        &100i128,
+        &future_expiry(&t.env),
+        &0i128,
+    );
+
+    // Below the market's minimum order size.
+    assert_market_error(
+        t.market.try_place_fill_or_kill_order(
+            &buyer,
+            &t.token.address,
+            &Symbol::new(&t.env, "buy"),
+            &100i128,
+            &5i128,
+        ),
+        MarketError::MinOrderSizeNotMet,
+    );
+
+    // Unknown side.
+    assert_market_error(
+        t.market.try_place_fill_or_kill_order(
+            &buyer,
+            &t.token.address,
+            &Symbol::new(&t.env, "hold"),
+            &100i128,
+            &100i128,
+        ),
+        MarketError::InvalidOrder,
+    );
+
+    // Non-positive limit price.
+    assert_market_error(
+        t.market.try_place_fill_or_kill_order(
+            &buyer,
+            &t.token.address,
+            &Symbol::new(&t.env, "buy"),
+            &0i128,
+            &100i128,
+        ),
+        MarketError::InvalidOrder,
+    );
 }

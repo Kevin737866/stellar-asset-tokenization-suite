@@ -20,6 +20,8 @@ pub enum CommodityError {
     InvalidPurityGrade = 1,
     InvalidHarvestDate = 2,
     InvalidExpectedYield = 3,
+    InvalidLotId = 4,
+    InvalidProvenanceReference = 5,
 }
 
 /// Issue #172: metadata specific to agricultural commodities. Yields are
@@ -64,6 +66,11 @@ pub struct CommodityConfig {
     pub purity_grade: Symbol,
     pub physical_redemption_window: u64,
     pub quality_attestation: Address,
+    /// Identifier of the physical lot backing this token (Issue #379).
+    pub lot_id: Symbol,
+    /// Provenance reference for the lot, e.g. a hash of the custody or
+    /// chain-of-custody record. Must not be all zero (Issue #379).
+    pub provenance_reference: BytesN<32>,
     /// Issue #384: hash of the legal document backing this asset.
     pub legal_document_hash: BytesN<32>,
 }
@@ -76,6 +83,15 @@ pub fn create_commodity_config(
     validate_address_not_zero(&env, &commodity_config.custody_vault);
     validate_metadata_size(&env, base_config.metadata.len(), 100);
     validate_legal_document_hash(&env, &commodity_config.legal_document_hash);
+
+    // Issue #379: every commodity token references a physical lot, and that
+    // lot must carry a provenance record.
+    if commodity_config.lot_id.to_string().len() == 0 {
+        panic_with_error!(&env, CommodityError::InvalidLotId);
+    }
+    if commodity_config.provenance_reference == BytesN::from_array(&env, &[0u8; 32]) {
+        panic_with_error!(&env, CommodityError::InvalidProvenanceReference);
+    }
 
     let valid_grades = Vec::from_array(
         &env,
@@ -109,6 +125,17 @@ pub fn create_commodity_config(
         String::from_str(
             &env,
             &commodity_config.physical_redemption_window.to_string(),
+        ),
+    );
+    metadata.set(
+        Symbol::new(&env, "lot_id"),
+        String::from_str(&env, &commodity_config.lot_id.to_string()),
+    );
+    metadata.set(
+        Symbol::new(&env, "provenance_reference"),
+        String::from_str(
+            &env,
+            &format!("{:?}", commodity_config.provenance_reference),
         ),
     );
     set_legal_document_hash(&env, &mut metadata, &commodity_config.legal_document_hash);
