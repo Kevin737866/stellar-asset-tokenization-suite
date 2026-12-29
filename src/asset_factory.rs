@@ -851,7 +851,7 @@ fn normalize_symbol(env: &Env, symbol: &Symbol) -> Symbol {
         | xdr.get(7).unwrap_or(0) as u32;
     let mut upper = std::string::String::with_capacity(len as usize);
     for i in 0..len {
-        let byte = xdr.get(8 + i).unwrap_or(0) as u8;
+        let byte = xdr.get(8 + i).unwrap_or(0);
         upper.push(byte.to_ascii_uppercase() as char);
     }
     if upper.is_empty() {
@@ -874,12 +874,10 @@ fn find_symbol_key(
     if registry.contains_key(normalized.clone()) {
         return Some(normalized.clone());
     }
-    for (key, _) in registry.iter() {
-        if normalize_symbol(env, &key) == normalized {
-            return Some(key);
-        }
-    }
-    None
+    registry
+        .iter()
+        .map(|(key, _)| key)
+        .find(|key| normalize_symbol(env, key) == normalized)
 }
 
 pub fn is_valid_symbol(s: &str) -> bool {
