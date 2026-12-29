@@ -381,7 +381,6 @@ impl AssetFactory {
             }
         }
 
-      
         let original_symbol = config.symbol.clone();
         let symbol = normalize_symbol(&env, &original_symbol);
         let registry = Self::read_registry(&env);
@@ -420,17 +419,11 @@ impl AssetFactory {
         let asset_type_sym = Symbol::new(&env, asset_class_str);
 
         // Deploy token with deterministic address using salt
-        let salt = env.crypto().sha256(&config.symbol.clone().to_xdr(&env));
-
+        let salt = env.crypto().sha256(&symbol.clone().to_xdr(&env));
         let token_address = env.deployer().with_current_contract(salt).deploy_v2(
             template.wasm_hash,
             soroban_sdk::Vec::<soroban_sdk::Val>::new(&env),
         );
-        let salt = env.crypto().sha256(&symbol.clone().to_xdr(&env));
-        
-        let token_address = env.deployer()
-            .with_current_contract(salt)
-            .deploy_v2(template.wasm_hash, soroban_sdk::Vec::<soroban_sdk::Val>::new(&env));
 
         // Initialize token
         let token_client = RWATokenClient::new(&env, &token_address);
@@ -596,11 +589,7 @@ impl AssetFactory {
             limit
         };
 
-        let registry: Map<Symbol, AssetInfo> = env
-            .storage()
-            .instance()
-            .get(&Symbol::new(&env, "registry"))
-            .unwrap_or(Map::new(&env));
+        let registry = Self::read_registry(&env);
 
         let mut assets: Vec<AssetInfo> = Vec::new(&env);
         let cursor = if filter.has_cursor {
@@ -856,10 +845,10 @@ fn normalize_symbol(env: &Env, symbol: &Symbol) -> Symbol {
     if xdr.len() < 8 || xdr.get(3).unwrap_or(0) != 15 {
         return symbol.clone();
     }
-    let len = ((xdr.get(4).unwrap_or(0) << 24)
-        | (xdr.get(5).unwrap_or(0) << 16)
-        | (xdr.get(6).unwrap_or(0) << 8)
-        | xdr.get(7).unwrap_or(0)) as u32;
+    let len = ((xdr.get(4).unwrap_or(0) as u32) << 24)
+        | ((xdr.get(5).unwrap_or(0) as u32) << 16)
+        | ((xdr.get(6).unwrap_or(0) as u32) << 8)
+        | xdr.get(7).unwrap_or(0) as u32;
     let mut upper = std::string::String::with_capacity(len as usize);
     for i in 0..len {
         let byte = xdr.get(8 + i).unwrap_or(0) as u8;
