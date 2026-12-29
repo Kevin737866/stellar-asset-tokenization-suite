@@ -601,7 +601,7 @@ fn deploy_spec(env: &Env, token_contract: &Address, symbol: &str) -> crate::RwaD
 }
 
 fn register_token(env: &Env) -> Address {
-    env.register_contract(None, crate::rwa_token::RWAToken)
+    env.register(crate::rwa_token::RWAToken, ())
 }
 
 #[test]
