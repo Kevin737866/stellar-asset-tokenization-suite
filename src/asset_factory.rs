@@ -382,10 +382,13 @@ impl AssetFactory {
         }
 
         let symbol = config.symbol.clone();
+        let original_symbol = config.symbol.clone();
+        let symbol = normalize_symbol(&env, &original_symbol);
         let registry = Self::read_registry(&env);
 
-        // Check if asset already exists
-        if registry.contains_key(symbol.clone()) {
+        // Check case-insensitively so symbols like "abc" and "ABC" cannot
+        // collide in the registry (Issue #84).
+        if find_symbol_key(&env, &registry, &original_symbol).is_some() {
             panic_with_error!(&env, AssetFactoryError::AssetAlreadyExists);
         }
 
@@ -423,6 +426,11 @@ impl AssetFactory {
             template.wasm_hash,
             soroban_sdk::Vec::<soroban_sdk::Val>::new(&env),
         );
+        let salt = env.crypto().sha256(&symbol.clone().to_xdr(&env));
+        
+        let token_address = env.deployer()
+            .with_current_contract(salt)
+            .deploy_v2(template.wasm_hash, soroban_sdk::Vec::<soroban_sdk::Val>::new(&env));
 
         // Initialize token
         let token_client = RWATokenClient::new(&env, &token_address);
@@ -439,7 +447,7 @@ impl AssetFactory {
         );
 
         // Create asset info
-        let asset_symbol = config.symbol.clone();
+        let asset_symbol = symbol.clone();
         let asset_info = AssetInfo {
             name: config.name,
             symbol: symbol.clone(),
@@ -462,6 +470,14 @@ impl AssetFactory {
         env.storage()
             .instance()
             .set(&Symbol::new(&env, "registry"), &registry);
+        Self::write_registry(&env, &registry);
+        Self::increment_asset_count(&env);
+
+        // The event carries both the normalized key and the original symbol.
+        env.events().publish(
+            (Symbol::new(&env, "asset_created"), auth),
+            (original_symbol, symbol, token_address.clone()),
+        );
 
         token_address
     }
@@ -488,10 +504,12 @@ impl AssetFactory {
 
         Self::check_version(&env);
 
-        let symbol = spec.asset_symbol.clone();
+        let original_symbol = spec.asset_symbol.clone();
+        let symbol = normalize_symbol(&env, &original_symbol);
         let mut registry = Self::read_registry(&env);
 
-        if registry.contains_key(symbol.clone()) {
+        // Case-insensitive uniqueness check (Issue #84).
+        if find_symbol_key(&env, &registry, &original_symbol).is_some() {
             panic_with_error!(&env, AssetFactoryError::AssetAlreadyExists);
         }
 
@@ -525,18 +543,26 @@ impl AssetFactory {
         };
 
         // Write into the registry Map — single source of truth
-        registry.set(symbol, asset_info);
+        registry.set(symbol.clone(), asset_info);
         Self::write_registry(&env, &registry);
         Self::increment_asset_count(&env);
+
+        // The event includes the original symbol as supplied by the caller.
+        env.events().publish(
+            (Symbol::new(&env, "asset_created"), auth),
+            (original_symbol, symbol, spec.token_contract.clone()),
+        );
 
         spec.token_contract
     }
 
     pub fn get_asset_info(env: Env, symbol: Symbol) -> AssetInfo {
         let registry = Self::read_registry(&env);
+        let key = find_symbol_key(&env, &registry, &symbol)
+            .unwrap_or_else(|| panic_with_error!(&env, AssetFactoryError::AssetNotFound));
 
         registry
-            .get(symbol)
+            .get(key)
             .unwrap_or_else(|| panic_with_error!(&env, AssetFactoryError::AssetNotFound))
     }
 
@@ -577,6 +603,11 @@ impl AssetFactory {
             .unwrap_or(Map::new(&env));
 
         let mut assets: Vec<AssetInfo> = Vec::new(&env);
+        let cursor = if filter.has_cursor {
+            normalize_symbol(&env, &filter.cursor)
+        } else {
+            filter.cursor.clone()
+        };
         let mut next_cursor: Symbol = filter.cursor.clone();
         let mut has_more = false;
         let mut skipping = filter.has_cursor;
@@ -586,7 +617,7 @@ impl AssetFactory {
                 // Resume after the cursor. Comparing the symbols rather than
                 // looking the cursor up keeps the page correct even when the
                 // asset the cursor points at is gone.
-                if symbol > filter.cursor {
+                if symbol > cursor {
                     skipping = false;
                 } else {
                     continue;
@@ -644,13 +675,15 @@ impl AssetFactory {
         Self::check_version(&env);
 
         let mut registry = Self::read_registry(&env);
+        let key = find_symbol_key(&env, &registry, &symbol)
+            .unwrap_or_else(|| panic_with_error!(&env, AssetFactoryError::AssetNotFound));
 
         let mut asset_info = registry
-            .get(symbol.clone())
+            .get(key.clone())
             .unwrap_or_else(|| panic_with_error!(&env, AssetFactoryError::AssetNotFound));
 
         asset_info.is_paused = paused;
-        registry.set(symbol.clone(), asset_info);
+        registry.set(key, asset_info);
         Self::write_registry(&env, &registry);
 
         env.events().publish(
@@ -712,9 +745,11 @@ impl AssetFactory {
         Self::check_version(&env);
 
         let mut registry = Self::read_registry(&env);
+        let key = find_symbol_key(&env, &registry, &symbol)
+            .unwrap_or_else(|| panic_with_error!(&env, AssetFactoryError::AssetNotFound));
 
         let mut asset_info = registry
-            .get(symbol.clone())
+            .get(key.clone())
             .unwrap_or_else(|| panic_with_error!(&env, AssetFactoryError::AssetNotFound));
 
         // Check governance threshold (simplified - in real implementation would check token holder votes)
@@ -744,7 +779,7 @@ impl AssetFactory {
         let new_version = asset_info.template_version;
 
         // Update registry
-        registry.set(symbol.clone(), asset_info);
+        registry.set(key, asset_info);
         Self::write_registry(&env, &registry);
 
         env.events().publish(
@@ -806,6 +841,56 @@ pub fn validate_metadata(env: &Env, metadata: &Map<Symbol, String>) {
             panic_with_error!(env, AssetFactoryError::InvalidParameters);
         }
     }
+}
+
+/// Normalize an asset symbol for case-insensitive registry keys (Issue #84).
+///
+/// Symbols are stored and looked up in uppercase so `"abc"` and `"ABC"`
+/// address the same asset. Existing uppercase symbols are unchanged, so
+/// previously created assets continue to resolve as before.
+fn normalize_symbol(env: &Env, symbol: &Symbol) -> Symbol {
+    // `Symbol::to_string` is only available off-wasm, so read the symbol text
+    // from its ScVal XDR encoding: 4-byte discriminant (ScvSymbol = 15),
+    // 4-byte big-endian length, then the ASCII bytes.
+    let xdr = symbol.clone().to_xdr(env);
+    if xdr.len() < 8 || xdr.get(3).unwrap_or(0) != 15 {
+        return symbol.clone();
+    }
+    let len = ((xdr.get(4).unwrap_or(0) << 24)
+        | (xdr.get(5).unwrap_or(0) << 16)
+        | (xdr.get(6).unwrap_or(0) << 8)
+        | xdr.get(7).unwrap_or(0)) as u32;
+    let mut upper = std::string::String::with_capacity(len as usize);
+    for i in 0..len {
+        let byte = xdr.get(8 + i).unwrap_or(0) as u8;
+        upper.push(byte.to_ascii_uppercase() as char);
+    }
+    if upper.is_empty() {
+        return symbol.clone();
+    }
+    Symbol::new(env, &upper)
+}
+
+/// Find the registry key matching `symbol`, comparing case-insensitively.
+/// Returns `None` when no matching asset exists.
+fn find_symbol_key(
+    env: &Env,
+    registry: &Map<Symbol, AssetInfo>,
+    symbol: &Symbol,
+) -> Option<Symbol> {
+    let normalized = normalize_symbol(env, symbol);
+    if registry.contains_key(symbol.clone()) {
+        return Some(symbol.clone());
+    }
+    if registry.contains_key(normalized.clone()) {
+        return Some(normalized.clone());
+    }
+    for (key, _) in registry.iter() {
+        if normalize_symbol(env, &key) == normalized {
+            return Some(key);
+        }
+    }
+    None
 }
 
 pub fn is_valid_symbol(s: &str) -> bool {
