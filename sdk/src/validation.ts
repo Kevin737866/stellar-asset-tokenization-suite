@@ -1,6 +1,7 @@
 import { InvalidParametersError } from './errors';
 
 const STELLAR_ADDRESS_REGEX = /^G[A-Z2-7]{55}$/;
+const CONTRACT_ADDRESS_REGEX = /^C[A-Z2-7]{55}$/;
 const AMOUNT_REGEX = /^\d+(\.\d+)?$/;
 const CONTRACT_ID_REGEX = /^[A-Z2-7]{56}$/;
 
@@ -10,12 +11,12 @@ export function validateAddress(address: unknown, name: string): void {
   }
   if (typeof address === 'object' && 'toString' in (address as object)) {
     const str = (address as { toString(): string }).toString();
-    if (!STELLAR_ADDRESS_REGEX.test(str)) {
+    if (!STELLAR_ADDRESS_REGEX.test(str) && !CONTRACT_ADDRESS_REGEX.test(str)) {
       throw new InvalidParametersError(`Invalid ${name}: must be a valid Stellar address`);
     }
     return;
   }
-  if (typeof address !== 'string' || !STELLAR_ADDRESS_REGEX.test(address)) {
+  if (typeof address !== 'string' || (!STELLAR_ADDRESS_REGEX.test(address) && !CONTRACT_ADDRESS_REGEX.test(address))) {
     throw new InvalidParametersError(`Invalid ${name}: must be a valid Stellar address`);
   }
 }

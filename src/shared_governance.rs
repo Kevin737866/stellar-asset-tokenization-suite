@@ -192,7 +192,7 @@ pub fn calculate_voting_power(balance: i128, model: VotingModel) -> i128 {
     }
 }
 
-fn get_category_review_period(env: &Env, category: &ProposalCategory) -> u64 {
+fn get_category_review_period(_env: &Env, category: &ProposalCategory) -> u64 {
     match category {
         ProposalCategory::General => 86400,
         ProposalCategory::ParameterChange => 172800,
@@ -211,7 +211,7 @@ fn read_quorum_config(env: &Env) -> QuorumConfig {
 
 fn quorum_bps(env: &Env, votes_cast: u32) -> u32 {
     let owners = read_owners(env);
-    if owners.len() == 0 {
+    if owners.is_empty() {
         return 0;
     }
     (votes_cast * 10000) / owners.len()
@@ -651,7 +651,7 @@ pub fn veto_proposal(env: Env, council_member: Address, proposal_id: u64) -> u32
     }
 
     proposal.veto_votes.push_back(council_member);
-    let votes = proposal.veto_votes.len() as u32;
+    let votes = proposal.veto_votes.len();
 
     let threshold = read_council_threshold(&env);
     if votes >= threshold {

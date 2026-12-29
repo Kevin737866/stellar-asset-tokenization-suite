@@ -1,5 +1,4 @@
 import {
-  Server,
   TransactionBuilder,
   Asset,
   Keypair,
@@ -130,7 +129,7 @@ export interface DeploymentCost {
  * ```
  */
 export class AssetFactory {
-  private server: Server;
+  private server: InstanceType<typeof SorobanRpc.Server>;
   private contract: Contract;
   private networkPassphrase: string;
   private logger: Logger;
@@ -153,7 +152,7 @@ export class AssetFactory {
     validateServerUrl(serverUrl, 'serverUrl');
     validateContractId(contractId, 'contractId');
     validateNonEmptyString(networkPassphrase, 'networkPassphrase');
-    this.server = new Server(serverUrl);
+    this.server = new SorobanRpc.Server(serverUrl);
     this.contract = new Contract(contractId);
     this.networkPassphrase = networkPassphrase;
     this.requestTimeoutMs = requestTimeoutMs;
@@ -460,22 +459,18 @@ export class AssetFactory {
    */
   async getAllAssets(options: RequestOptions = {}): Promise<any[]> {
     try {
-      const result = await withRequestOptions(
-        () => this.server.getContractData(
-          this.contract.getStellarAccountId(),
-          xdr.ScVal.scvSymbol('registry')
-        ),
-        options,
-        this.requestTimeoutMs
+      const result = await this.server.getContractData(
+        this.contract.contractId(),
+        xdr.ScVal.scvSymbol('registry')
       );
 
       if (!result.val) {
         return [];
       }
 
-      const registry = scValToNative(result.val);
+      const registry = scValToNative(result.val.contractData().val());
       if (!registry || typeof registry !== 'object') return [];
-      return Object.values(registry).map((asset: Record<string, any>) => ({
+      return Object.values(registry as Record<string, Record<string, any>>).map((asset) => ({
         symbol: asset.symbol,
         name: asset.name,
         assetClass: asset.asset_class,
@@ -486,7 +481,7 @@ export class AssetFactory {
       }));
     } catch (error) {
       this.logger.error('Error fetching assets:', { error });
-      return [];
+      throw error;
     }
   }
 

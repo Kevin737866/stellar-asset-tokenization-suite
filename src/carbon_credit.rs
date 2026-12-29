@@ -2,6 +2,8 @@ use crate::asset_class_handlers::{
     set_legal_document_hash, validate_legal_document_hash, validate_metadata_size, AssetClassError,
 };
 use crate::asset_factory::AssetConfig;
+#[cfg(target_arch = "wasm32")]
+use alloc::string::ToString;
 use soroban_sdk::{
     contracterror, contracttype, panic_with_error, BytesN, Env, Map, String, Symbol, Vec,
 };
@@ -56,7 +58,7 @@ pub fn create_carbon_credit_config(
     let mut metadata = base_config.metadata;
     metadata.set(
         Symbol::new(&env, "project_id"),
-        String::from_str(&env, &carbon_config.project_id.to_string()),
+        crate::symbol_metadata(&env, &carbon_config.project_id),
     );
     metadata.set(
         Symbol::new(&env, "vintage_year"),
@@ -68,7 +70,7 @@ pub fn create_carbon_credit_config(
     );
     metadata.set(
         Symbol::new(&env, "verification_standard"),
-        String::from_str(&env, &carbon_config.verification_standard.to_string()),
+        crate::symbol_metadata(&env, &carbon_config.verification_standard),
     );
     metadata.set(
         Symbol::new(&env, "carbon_offset_amount"),
@@ -76,7 +78,7 @@ pub fn create_carbon_credit_config(
     );
 
     for (key, value) in carbon_config.project_metadata {
-        metadata.set(key, String::from_str(&env, &value.to_string()));
+        metadata.set(key, crate::symbol_metadata(&env, &value));
     }
     set_legal_document_hash(&env, &mut metadata, &carbon_config.legal_document_hash);
 

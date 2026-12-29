@@ -1,3 +1,5 @@
+#[cfg(target_arch = "wasm32")]
+use alloc::string::ToString;
 use soroban_sdk::{
     contracterror, contracttype, panic_with_error, Address, BytesN, Env, String, Symbol,
 };
@@ -71,20 +73,23 @@ pub fn create_ip_config(env: Env, base_config: AssetConfig, ip_config: IPConfig)
     let mut metadata = base_config.metadata;
     metadata.set(
         Symbol::new(&env, "ip_type"),
-        String::from_str(&env, &ip_config.ip_type.to_string()),
+        crate::symbol_metadata(&env, &ip_config.ip_type),
     );
     metadata.set(
         Symbol::new(&env, "registration_number"),
-        String::from_str(&env, &ip_config.registration_number.to_string()),
+        crate::symbol_metadata(&env, &ip_config.registration_number),
     );
     metadata.set(
         Symbol::new(&env, "jurisdiction"),
-        String::from_str(&env, &ip_config.jurisdiction.to_string()),
+        crate::symbol_metadata(&env, &ip_config.jurisdiction),
     );
-    metadata.set(
-        Symbol::new(&env, "owner"),
-        String::from_str(&env, &format!("{:?}", ip_config.owner)),
-    );
+    metadata.set(Symbol::new(&env, "owner"), {
+        #[cfg(target_arch = "wasm32")]
+        let value = String::from_str(&env, "owner");
+        #[cfg(not(target_arch = "wasm32"))]
+        let value = String::from_str(&env, &format!("{:?}", ip_config.owner));
+        value
+    });
     metadata.set(
         Symbol::new(&env, "filing_date"),
         String::from_str(&env, &ip_config.filing_date.to_string()),
