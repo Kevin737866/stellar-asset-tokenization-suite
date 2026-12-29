@@ -1,10 +1,9 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState } from 'react';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Progress } from '@/components/ui/progress';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
@@ -24,16 +23,14 @@ import {
   TrendingUp,
   PieChart as PieChartIcon,
   Vote,
-  Lock,
   DollarSign,
   Building2,
   Package,
   Loader2,
-  RefreshCw,
   AlertCircle,
   WifiOff,
 } from 'lucide-react';
-import { AssetInfo, Balance, AssetHolding, Portfolio } from '@/lib/types';
+import { AssetHolding, Portfolio } from '@/lib/types';
 import { useToast, useErrorTranslator } from '@/components/Toast';
 import {
   DashboardState,
@@ -75,8 +72,15 @@ interface OwnershipDashboardProps {
 
 const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884D8', '#82CA9D'];
 
+const hasNetworkError = (error: unknown): boolean => {
+  if (typeof error !== 'object' || error === null) return false;
+
+  const code = 'code' in error ? error.code : undefined;
+  const message = 'message' in error && typeof error.message === 'string' ? error.message : '';
+  return code === 'NETWORK_ERROR' || message.includes('fetch') || message.includes('Network');
+};
+
 export default function OwnershipDashboard({
-  userAddress,
   portfolio,
   onLockTokens,
   onUnlockTokens,
@@ -89,8 +93,6 @@ export default function OwnershipDashboard({
   const [selectedAsset, setSelectedAsset] = useState<AssetHolding | null>(null);
   const [lockAmount, setLockAmount] = useState('');
   const [lockPeriod, setLockPeriod] = useState('');
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
-
   // Loading states for operations
   const [isLocking, setIsLocking] = useState(false);
   const [isUnlocking, setIsUnlocking] = useState<string | null>(null);
@@ -166,10 +168,10 @@ export default function OwnershipDashboard({
       setLockAmount('');
       setLockPeriod('');
       setLockError(null);
-    } catch (error: any) {
+    } catch (error: unknown) {
       const { title, message } = translateError(error);
 
-      if (error?.code === 'NETWORK_ERROR' || error?.message?.includes('fetch') || error?.message?.includes('Network')) {
+      if (hasNetworkError(error)) {
         setIsNetworkError(true);
       }
 
@@ -197,10 +199,10 @@ export default function OwnershipDashboard({
         delete next[assetAddress];
         return next;
       });
-    } catch (error: any) {
+    } catch (error: unknown) {
       const { title, message } = translateError(error);
 
-      if (error?.code === 'NETWORK_ERROR' || error?.message?.includes('fetch') || error?.message?.includes('Network')) {
+      if (hasNetworkError(error)) {
         setIsNetworkError(true);
       }
 
@@ -228,10 +230,10 @@ export default function OwnershipDashboard({
         delete next[assetAddress];
         return next;
       });
-    } catch (error: any) {
+    } catch (error: unknown) {
       const { title, message } = translateError(error);
 
-      if (error?.code === 'NETWORK_ERROR' || error?.message?.includes('fetch') || error?.message?.includes('Network')) {
+      if (hasNetworkError(error)) {
         setIsNetworkError(true);
       }
 

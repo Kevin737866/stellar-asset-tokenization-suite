@@ -32,8 +32,8 @@
 //! balance covers the sum of all active order reserves at all times.
 
 use soroban_sdk::{
-    contract, contracterror, contractimpl, contracttype, log, panic_with_error, token::TokenClient,
-    Address, Env, Map, Symbol, Vec,
+    contract, contracterror, contractimpl, contracttype, panic_with_error, token::TokenClient,
+    Address, Env, Symbol, Vec,
 };
 
 use crate::compliance_registry::ComplianceRegistryClient;
@@ -349,7 +349,7 @@ impl SecondaryMarket {
             panic_with_error!(&env, MarketError::AlreadyInitialized);
         }
 
-        if fee_rate_bps < 0 || fee_rate_bps > 10000 {
+        if !(0..=10000).contains(&fee_rate_bps) {
             panic_with_error!(&env, MarketError::InvalidParameters);
         }
 
@@ -357,7 +357,7 @@ impl SecondaryMarket {
             panic_with_error!(&env, MarketError::InvalidParameters);
         }
 
-        if max_price_deviation_bps < 0 || max_price_deviation_bps > 10000 {
+        if !(0..=10000).contains(&max_price_deviation_bps) {
             panic_with_error!(&env, MarketError::InvalidParameters);
         }
 
@@ -432,14 +432,14 @@ impl SecondaryMarket {
             .set(&Symbol::new(&env, "admin"), &new_admin);
     }
 
+    // ── Issue #356: listing and per-market trading status ──────────────────
+
     /// Place a resting limit order and escrow the full order value.
     ///
     /// A buy order transfers `amount * price` of the base currency from the
     /// maker into the contract; a sell order transfers `amount` RWA tokens.
     /// The order is added to the price-time book and remains reserved until
     /// filled, cancelled or expired. Returns the new order id.
-    // ── Issue #356: listing and per-market trading status ──────────────────
-
     /// List `token_address` for trading with `Active` status (admin only).
     ///
     /// Listing is idempotent; listing an already-listed token resets its
@@ -923,7 +923,7 @@ impl SecondaryMarket {
         if reference_price <= 0 {
             panic_with_error!(&env, MarketError::InvalidParameters);
         }
-        if max_slippage_bps < 0 || max_slippage_bps > 10000 {
+        if !(0..=10000).contains(&max_slippage_bps) {
             panic_with_error!(&env, MarketError::InvalidParameters);
         }
 
@@ -1452,9 +1452,9 @@ impl SecondaryMarket {
                     let prev = sorted.get(pos - 1).unwrap();
                     let prev_before = if order.price != prev.price {
                         if resting_is_bid {
-                            order.price < prev.price
-                        } else {
                             order.price > prev.price
+                        } else {
+                            order.price < prev.price
                         }
                     } else if order.created_at != prev.created_at {
                         order.created_at < prev.created_at
@@ -2192,7 +2192,7 @@ impl SecondaryMarket {
             return;
         }
 
-        if kept.len() == 0 {
+        if kept.is_empty() {
             env.storage().persistent().remove(&level_key);
             // Drop the now-empty price level.
             let prices = Self::read_prices(env, &token, is_bid);
@@ -2415,15 +2415,15 @@ impl SecondaryMarket {
     }
     // --- Private Logics ---
 
-    fn check_trading_halt(env: &Env, config: &MarketConfig, token: &Address) {
+    fn check_trading_halt(env: &Env, config: &MarketConfig, _token: &Address) {
         // Halt during dividend record dates
         // This requires the DividendDistributor to provide a `is_record_date_active(token)` method
         // For now, placeholder check
-        let distributor = DividendDistributorClient::new(env, &config.dividend_distributor);
+        let _distributor = DividendDistributorClient::new(env, &config.dividend_distributor);
         // if distributor.is_record_date_active(token) { panic!("Trading halted: Dividend record date"); }
     }
 
-    fn check_compliance(env: &Env, config: &MarketConfig, user: &Address, token: &Address) {
+    fn check_compliance(env: &Env, config: &MarketConfig, user: &Address, _token: &Address) {
         let registry = ComplianceRegistryClient::new(env, &config.compliance_registry);
         // The registry owns the KYC policy: when KYC is not required every
         // participant passes, otherwise the participant must be verified.
@@ -2650,7 +2650,7 @@ impl SecondaryMarket {
     /// strictly ascending `min_30d_volume`.
     pub fn set_fee_tiers(env: Env, auth: Address, tiers: Vec<FeeTier>) {
         crate::shared_admin::require_admin(&env, &auth);
-        if tiers.len() == 0 {
+        if tiers.is_empty() {
             panic_with_error!(&env, MarketError::InvalidParameters);
         }
 

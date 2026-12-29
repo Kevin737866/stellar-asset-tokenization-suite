@@ -403,18 +403,27 @@ impl AssetFactory {
         }
 
         // Validate asset class symbol
-        let asset_class_str = format!("{:?}", config.asset_class);
-        if !is_valid_symbol(&asset_class_str) {
+        let asset_class_str = match config.asset_class {
+            AssetClass::RealEstate => "RealEstate",
+            AssetClass::Commodity => "Commodity",
+            AssetClass::Invoice => "Invoice",
+            AssetClass::Security => "Security",
+            AssetClass::Art => "Art",
+            AssetClass::CarbonCredit => "CarbonCredit",
+            AssetClass::RenewableEnergy => "RenewableEnergy",
+            AssetClass::IntellectualProperty => "IntellectualProperty",
+        };
+        if !is_valid_symbol(asset_class_str) {
             panic_with_error!(&env, AssetFactoryError::InvalidParameters);
         }
-        let asset_type_sym = Symbol::new(&env, &asset_class_str);
+        let asset_type_sym = Symbol::new(&env, asset_class_str);
 
         // Deploy token with deterministic address using salt
         let salt = env.crypto().sha256(&symbol.clone().to_xdr(&env));
-        
-        let token_address = env.deployer()
-            .with_current_contract(salt)
-            .deploy_v2(template.wasm_hash, soroban_sdk::Vec::<soroban_sdk::Val>::new(&env));
+        let token_address = env.deployer().with_current_contract(salt).deploy_v2(
+            template.wasm_hash,
+            soroban_sdk::Vec::<soroban_sdk::Val>::new(&env),
+        );
 
         // Initialize token
         let token_client = RWATokenClient::new(&env, &token_address);
@@ -451,6 +460,9 @@ impl AssetFactory {
         // Update registry — single source of truth for all asset data
         let mut registry = registry;
         registry.set(asset_symbol, asset_info);
+        env.storage()
+            .instance()
+            .set(&Symbol::new(&env, "registry"), &registry);
         Self::write_registry(&env, &registry);
         Self::increment_asset_count(&env);
 
@@ -477,7 +489,9 @@ impl AssetFactory {
             .storage()
             .instance()
             .get(&Symbol::new(&env, "admin"))
-            .unwrap_or_else(|| { panic_with_error!(&env, AssetFactoryError::NotInitialized); });
+            .unwrap_or_else(|| {
+                panic_with_error!(&env, AssetFactoryError::NotInitialized);
+            });
 
         assert_admin(&env, &auth, &admin);
 
@@ -575,11 +589,7 @@ impl AssetFactory {
             limit
         };
 
-        let registry: Map<Symbol, AssetInfo> = env
-            .storage()
-            .instance()
-            .get(&Symbol::new(&env, "registry"))
-            .unwrap_or(Map::new(&env));
+        let registry = Self::read_registry(&env);
 
         let mut assets: Vec<AssetInfo> = Vec::new(&env);
         let cursor = if filter.has_cursor {
@@ -618,7 +628,11 @@ impl AssetFactory {
             next_cursor = symbol.clone();
         }
 
-        AssetQueryPage { assets, next_cursor, has_more }
+        AssetQueryPage {
+            assets,
+            next_cursor,
+            has_more,
+        }
     }
 
     /// Whether `asset` passes the filters of `filter` (Issue #83).
@@ -739,14 +753,16 @@ impl AssetFactory {
 
         // Deploy new contract version
         let salt = env.crypto().sha256(&symbol.clone().to_xdr(&env));
-        
-        let new_token_address = env.deployer()
-            .with_current_contract(salt)
-            .deploy_v2(new_wasm_hash, soroban_sdk::Vec::<soroban_sdk::Val>::new(&env));
+
+        let new_token_address = env.deployer().with_current_contract(salt).deploy_v2(
+            new_wasm_hash,
+            soroban_sdk::Vec::<soroban_sdk::Val>::new(&env),
+        );
 
         // Update asset info
         asset_info.token_address = new_token_address.clone();
-        asset_info.template_version = asset_info.template_version
+        asset_info.template_version = asset_info
+            .template_version
             .checked_add(1)
             .unwrap_or_else(|| panic_with_error!(&env, AssetFactoryError::Overflow));
         let new_version = asset_info.template_version;
@@ -829,13 +845,13 @@ fn normalize_symbol(env: &Env, symbol: &Symbol) -> Symbol {
     if xdr.len() < 8 || xdr.get(3).unwrap_or(0) != 15 {
         return symbol.clone();
     }
-    let len = ((xdr.get(4).unwrap_or(0) << 24)
-        | (xdr.get(5).unwrap_or(0) << 16)
-        | (xdr.get(6).unwrap_or(0) << 8)
-        | xdr.get(7).unwrap_or(0)) as u32;
+    let len = ((xdr.get(4).unwrap_or(0) as u32) << 24)
+        | ((xdr.get(5).unwrap_or(0) as u32) << 16)
+        | ((xdr.get(6).unwrap_or(0) as u32) << 8)
+        | xdr.get(7).unwrap_or(0) as u32;
     let mut upper = std::string::String::with_capacity(len as usize);
     for i in 0..len {
-        let byte = xdr.get(8 + i).unwrap_or(0) as u8;
+        let byte = xdr.get(8 + i).unwrap_or(0);
         upper.push(byte.to_ascii_uppercase() as char);
     }
     if upper.is_empty() {
@@ -858,12 +874,10 @@ fn find_symbol_key(
     if registry.contains_key(normalized.clone()) {
         return Some(normalized.clone());
     }
-    for (key, _) in registry.iter() {
-        if normalize_symbol(env, &key) == normalized {
-            return Some(key);
-        }
-    }
-    None
+    registry
+        .iter()
+        .map(|(key, _)| key)
+        .find(|key| normalize_symbol(env, key) == normalized)
 }
 
 pub fn is_valid_symbol(s: &str) -> bool {

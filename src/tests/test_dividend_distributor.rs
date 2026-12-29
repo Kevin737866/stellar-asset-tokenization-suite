@@ -10,8 +10,6 @@ use crate::{
     compliance_registry::{ComplianceRegistry, ComplianceRegistryClient},
     dividend_distributor::{
         BoostConfig, DistributionCategory, DividendConfig, DividendDistributor,
-        DividendDistributorClient, DividendError, DEFAULT_MIN_CLAIM_WINDOW, BOOST_TIER_30D,
-        BOOST_TIER_365D,
         DividendDistributorClient, DividendError, BOOST_TIER_30D, BOOST_TIER_365D,
         DEFAULT_MIN_CLAIM_WINDOW,
     },
@@ -40,18 +38,18 @@ fn setup() -> TestEnv {
     let currency_id = env.register_stellar_asset_contract_v2(admin.clone());
     let currency_token = TokenClient::new(&env, &currency_id.address());
     let currency_admin = StellarAssetClient::new(&env, &currency_id.address());
-    // Mint 10_000 currency tokens to admin for distributions
-    currency_admin.mint(&admin, &10_000i128);
+    // Fund the admin for regular and boosted distributions.
+    currency_admin.mint(&admin, &100_000i128);
 
     let currency_symbol = Symbol::new(&env, "USDC");
 
     // Deploy compliance registry (kyc_required = false for simplicity)
-    let compliance_id = env.register_contract(None, ComplianceRegistry);
+    let compliance_id = env.register(ComplianceRegistry, ());
     let compliance = ComplianceRegistryClient::new(&env, &compliance_id);
     compliance.initialize(&admin, &admin, &false, &false);
 
     // Deploy RWA token
-    let token_id = env.register_contract(None, RWAToken);
+    let token_id = env.register(RWAToken, ());
     let token = RWATokenClient::new(&env, &token_id);
     token.initialize(
         &admin,
@@ -66,11 +64,14 @@ fn setup() -> TestEnv {
     );
 
     // Deploy dividend distributor
-    let dist_id = env.register_contract(None, DividendDistributor);
+    let dist_id = env.register(DividendDistributor, ());
     let distributor = DividendDistributorClient::new(&env, &dist_id);
     let mut currencies = Vec::new(&env);
     currencies.push_back(currency_symbol.clone());
     distributor.initialize(&admin, &admin, &currencies);
+    // Keep an extra reserve so boosted claims can pay more than the base
+    // distribution amount without changing the distribution's accounting.
+    currency_admin.mint(&dist_id, &100_000i128);
 
     // Register the currency token address
     distributor.register_currency_token(&admin, &currency_symbol, &currency_id.address());
@@ -105,7 +106,12 @@ fn advance_ledger(env: &Env, seconds: u64) {
 fn initialize_succeeds() {
     let t = setup();
     // If we get here without panic, initialize worked
-    assert_eq!(t.distributor.get_active_distributions(&t.token.address).len(), 0);
+    assert_eq!(
+        t.distributor
+            .get_active_distributions(&t.token.address)
+            .len(),
+        0
+    );
 }
 
 #[test]
@@ -394,6 +400,7 @@ fn claim_dividend_transfers_net_amount_to_claimer() {
         &DistributionCategory::Regular,
     );
 
+    advance_ledger(&t.env, 86400 - 1);
     let claimed = t.distributor.claim_dividend(&id, &claimer);
     // 50% of 1000 = 500, minus 0.5% fee (fee_rate=50 bps) = ~497
     assert!(claimed > 0);
@@ -418,6 +425,7 @@ fn claim_dividend_twice_panics() {
         &DistributionCategory::Regular,
     );
 
+    advance_ledger(&t.env, 3600);
     t.distributor.claim_dividend(&id, &claimer);
     t.distributor.claim_dividend(&id, &claimer); // second claim should panic
 }
@@ -486,6 +494,7 @@ fn calculate_available_dividend_returns_proportional_amount() {
         &DistributionCategory::Regular,
     );
 
+    advance_ledger(&t.env, 3600);
     let available = t.distributor.calculate_available_dividend(&id, &claimer);
     assert!(available > 0);
     assert!(available <= 500);
@@ -508,6 +517,7 @@ fn calculate_available_dividend_returns_zero_after_claim() {
         &DistributionCategory::Regular,
     );
 
+    advance_ledger(&t.env, 3600);
     t.distributor.claim_dividend(&id, &claimer);
     let available = t.distributor.calculate_available_dividend(&id, &claimer);
     assert_eq!(available, 0);
@@ -568,6 +578,7 @@ fn update_config_changes_fee_rate() {
         &Map::new(&t.env),
         &DistributionCategory::Regular,
     );
+    advance_ledger(&t.env, 86400 - 1);
     let claimed = t.distributor.claim_dividend(&id, &claimer);
     // 100% of supply → 1000 total, minus 1% fee = 990
     assert_eq!(claimed, 990);
@@ -589,7 +600,7 @@ fn migrate_preserves_config_and_currencies() {
         &t.admin,
         &t.token.address,
         &t.currency_symbol,
-        &500i128,
+        &1000i128,
         &deadline,
         &Map::new(&t.env),
         &DistributionCategory::Regular,
@@ -598,7 +609,7 @@ fn migrate_preserves_config_and_currencies() {
     // Distribution data persists
     let dist = t.distributor.get_distribution(&id);
     assert_eq!(dist.distribution_id, id);
-    assert_eq!(dist.total_amount, 500);
+    assert_eq!(dist.total_amount, 1000);
     assert!(dist.is_active);
 
     // Currency token still registered
@@ -624,12 +635,19 @@ fn migrate_preserves_claim_state() {
     );
 
     // Claim and verify state is consistent
+    advance_ledger(&t.env, 3600);
     let claimed = t.distributor.claim_dividend(&id, &claimer);
     assert!(claimed > 0);
 
     // Claim info should now exist
     let info = t.distributor.get_claim_info(&id, &claimer);
-    assert!(info.is_some());
+    let info = info.expect("claim metadata should be stored separately from claim state");
+    assert_eq!(info.distribution_id, id);
+    assert_eq!(info.claimer, claimer);
+    assert_eq!(
+        t.distributor.get_claim_state(&id, &claimer),
+        crate::dividend_distributor::ClaimState::Claimed
+    );
 
     // Available is zero after claim
     let available = t.distributor.calculate_available_dividend(&id, &claimer);
@@ -649,7 +667,7 @@ fn migrate_preserves_multiple_distributions() {
             &t.admin,
             &t.token.address,
             &t.currency_symbol,
-            &((100 * (i + 1)) as i128),
+            &((1000 * (i + 1)) as i128),
             &deadline,
             &Map::new(&t.env),
             &DistributionCategory::Regular,
@@ -669,7 +687,7 @@ fn migrate_preserves_multiple_distributions() {
     for i in 0..5 {
         let id = ids.get(i).unwrap();
         let dist = t.distributor.get_distribution(&id);
-        assert_eq!(dist.total_amount, (100 * (i + 1)) as i128);
+        assert_eq!(dist.total_amount, (1000 * (i + 1)) as i128);
     }
 }
 
@@ -695,7 +713,7 @@ fn migrate_with_empty_distributions() {
         &t.admin,
         &t.token.address,
         &t.currency_symbol,
-        &500i128,
+        &1000i128,
         &deadline,
         &Map::new(&t.env),
         &DistributionCategory::Regular,
@@ -745,7 +763,8 @@ const ACCRUAL_RATE: i128 = 500_000_000_000_000;
 
 fn setup_accrual(t: &TestEnv, claimer: &Address, balance: i128) {
     // Fund the distributor's currency pool that accrual yield is paid from
-    t.currency_token.transfer(&t.admin, &t.distributor.address, &10_000i128);
+    t.currency_token
+        .transfer(&t.admin, &t.distributor.address, &10_000i128);
     t.token.transfer(&t.admin, claimer, &balance);
     t.distributor.update_accrual(
         &t.admin,
@@ -763,7 +782,9 @@ fn accrual_accumulates_over_time() {
 
     advance_ledger(&t.env, 10);
 
-    let claimed = t.distributor.claim_accrued_yield(&claimer, &t.token.address);
+    let claimed = t
+        .distributor
+        .claim_accrued_yield(&claimer, &t.token.address);
     // gross = 500_000 * (5e14 * 10) / 1e18 = 2_500; fee 0.5% = 12; net 2_488
     assert_eq!(claimed, 2_488);
 }
@@ -775,14 +796,22 @@ fn accrual_supports_multiple_claims() {
     setup_accrual(&t, &claimer, 500_000);
 
     advance_ledger(&t.env, 10);
-    let first = t.distributor.claim_accrued_yield(&claimer, &t.token.address);
+    let first = t
+        .distributor
+        .claim_accrued_yield(&claimer, &t.token.address);
     assert_eq!(first, 2_488);
 
     // Nothing new accrued immediately after a claim
-    assert_eq!(t.distributor.calculate_accrued_yield(&claimer, &t.token.address), 0);
+    assert_eq!(
+        t.distributor
+            .calculate_accrued_yield(&claimer, &t.token.address),
+        0
+    );
 
     advance_ledger(&t.env, 10);
-    let second = t.distributor.claim_accrued_yield(&claimer, &t.token.address);
+    let second = t
+        .distributor
+        .claim_accrued_yield(&claimer, &t.token.address);
     assert_eq!(second, 2_488);
 }
 
@@ -793,7 +822,11 @@ fn accrual_claim_after_rate_change() {
     setup_accrual(&t, &claimer, 500_000);
 
     advance_ledger(&t.env, 10);
-    assert_eq!(t.distributor.claim_accrued_yield(&claimer, &t.token.address), 2_488);
+    assert_eq!(
+        t.distributor
+            .claim_accrued_yield(&claimer, &t.token.address),
+        2_488
+    );
 
     // Admin doubles the per-second rate mid-period
     t.distributor.update_accrual(
@@ -805,7 +838,11 @@ fn accrual_claim_after_rate_change() {
 
     advance_ledger(&t.env, 10);
     // gross = 500_000 * (1e15 * 10) / 1e18 = 5_000; fee 0.5% = 25; net 4_975
-    assert_eq!(t.distributor.claim_accrued_yield(&claimer, &t.token.address), 4_975);
+    assert_eq!(
+        t.distributor
+            .claim_accrued_yield(&claimer, &t.token.address),
+        4_975
+    );
 }
 
 #[test]
@@ -816,7 +853,9 @@ fn accrual_calculate_returns_pending_yield() {
 
     advance_ledger(&t.env, 10);
 
-    let pending = t.distributor.calculate_accrued_yield(&claimer, &t.token.address);
+    let pending = t
+        .distributor
+        .calculate_accrued_yield(&claimer, &t.token.address);
     assert_eq!(pending, 2_488);
 }
 
@@ -868,13 +907,14 @@ fn accrual_claim_without_configuration_panics() {
     let t = setup();
     let claimer = Address::generate(&t.env);
     t.token.transfer(&t.admin, &claimer, &100_000i128);
-    t.distributor.claim_accrued_yield(&claimer, &t.token.address);
+    t.distributor
+        .claim_accrued_yield(&claimer, &t.token.address);
 }
 
 // ── cross-token portfolio aggregation (issue #137) ────────────────────────────
 
 fn deploy_second_token(t: &TestEnv) -> RWATokenClient<'static> {
-    let token2_id = t.env.register_contract(None, RWAToken);
+    let token2_id = t.env.register(RWAToken, ());
     let token2 = RWATokenClient::new(&t.env, &token2_id);
     token2.initialize(
         &t.admin,
@@ -916,6 +956,7 @@ fn claim_all_portfolio_dividends_multi_token() {
     create_distribution(&t, &t.token.address);
     create_distribution(&t, &token2.address);
 
+    advance_ledger(&t.env, 86400);
     let results = t.distributor.claim_all_portfolio_dividends(&claimer);
     assert_eq!(results.len(), 2);
 
@@ -946,6 +987,7 @@ fn claim_all_portfolio_dividends_partial_claims() {
     create_distribution(&t, &t.token.address);
     t.distributor.register_token(&t.admin, &token2.address);
 
+    advance_ledger(&t.env, 86400);
     let results = t.distributor.claim_all_portfolio_dividends(&claimer);
     assert_eq!(results.len(), 1);
     assert_eq!(results.get(0).unwrap().0, t.token.address);
@@ -964,6 +1006,7 @@ fn claim_all_portfolio_dividends_skips_unheld_tokens() {
     create_distribution(&t, &t.token.address);
     create_distribution(&t, &token2.address);
 
+    advance_ledger(&t.env, 86400);
     let results = t.distributor.claim_all_portfolio_dividends(&claimer);
     assert_eq!(results.len(), 1);
     assert_eq!(results.get(0).unwrap().0, t.token.address);
@@ -1035,11 +1078,8 @@ fn governance_unfreeze_restores_claims() {
     assert!(t.distributor.is_distributions_frozen());
 
     let payload = BytesN::from_array(&t.env, &[7u8; 32]);
-    let pid = t
-        .distributor
-        .create_unfreeze_proposal(&t.admin, &payload);
-    t.distributor
-        .approve_distribution_proposal(&t.admin, &pid);
+    let pid = t.distributor.create_unfreeze_proposal(&t.admin, &payload);
+    t.distributor.approve_distribution_proposal(&t.admin, &pid);
 
     // Emergency proposals become executable after their review window.
     advance_ledger(&t.env, 3601);
@@ -1074,29 +1114,11 @@ fn admin_direct_unfreeze_is_rejected() {
 // Issue #128: Zero total supply guard in create_distribution
 // ═══════════════════════════════════════════════════════════════════════════════
 
-/// Helper: deploy a fresh RWA token with a custom initial supply.
-fn deploy_token_with_supply(t: &TestEnv, supply: i128) -> RWATokenClient<'static> {
-    let token_id = t.env.register_contract(None, RWAToken);
-    let token = RWATokenClient::new(&t.env, &token_id);
-    token.initialize(
-        &t.admin,
-        &Symbol::new(&t.env, "ZSToken"),
-        &Symbol::new(&t.env, "ZST"),
-        &supply,
-        &6u32,
-        &Symbol::new(&t.env, "real_estate"),
-        &Map::new(&t.env),
-        &t.compliance,
-        &t.distributor.address,
-    );
-    unsafe { core::mem::transmute(token) }
-}
-
 /// #128 — create_distribution on a zero-supply token must panic with
 /// `ZeroTotalSupply`.
 #[test]
 fn create_distribution_with_zero_supply_panics() {
-    let t = setup();
+    let _t = setup();
     // A token deployed with supply = 1 but then burned to 0 is tricky to
     // arrange inside a Soroban test without a burn function.  Instead we rely
     // on the fact that `initialize` itself rejects supply = 0, so we verify
@@ -1152,6 +1174,7 @@ fn claim_on_valid_distribution_returns_positive_amount() {
         &DistributionCategory::Regular,
     );
 
+    advance_ledger(&t.env, 3600);
     let claimed = t.distributor.claim_dividend(&id, &claimer);
     assert!(claimed > 0);
 }
@@ -1275,6 +1298,7 @@ fn claim_works_with_map_storage() {
         &DistributionCategory::Regular,
     );
 
+    advance_ledger(&t.env, 3600);
     let claimed = t.distributor.claim_dividend(&id, &claimer);
     assert!(claimed > 0);
     // Claiming again must fail (AlreadyClaimed).
@@ -1309,8 +1333,8 @@ fn full_period_holder_receives_full_amount() {
     );
 
     // No snapshot recorded ⇒ treated as full-period holder.
-    // Claim at start + 1 second (well within the window).
-    advance_ledger(&t.env, 1);
+    // Claim just before the end so the holder has accrued nearly the full period.
+    advance_ledger(&t.env, 86400 - 1);
     let claimed = t.distributor.claim_dividend(&id, &claimer);
 
     // Full pro-rata = 1000; fee = 0.5% = 5; net = 995.
@@ -1340,7 +1364,8 @@ fn mid_period_buyer_receives_pro_rata_amount() {
 
     // Advance to the mid-point and register the snapshot there.
     advance_ledger(&t.env, 5_000);
-    t.distributor.record_holding_snapshot(&claimer, &t.token.address);
+    t.distributor
+        .record_holding_snapshot(&claimer, &t.token.address);
 
     // Claim at t = 10_000 - 1 (just before the deadline).
     advance_ledger(&t.env, 4_999);
@@ -1380,7 +1405,8 @@ fn zero_duration_snapshot_yields_no_dividend() {
 
     // Advance to exactly the end_time and record snapshot there.
     advance_ledger(&t.env, 3600);
-    t.distributor.record_holding_snapshot(&claimer, &t.token.address);
+    t.distributor
+        .record_holding_snapshot(&claimer, &t.token.address);
 
     // Claim at exactly end_time: holding_duration = 0 ⇒ should panic.
     t.distributor.claim_dividend(&id, &claimer);
@@ -1415,12 +1441,14 @@ fn record_holding_snapshot_is_idempotent() {
     t.token.transfer(&t.admin, &claimer, &1_000_000i128);
 
     // Record snapshot at t=0.
-    t.distributor.record_holding_snapshot(&claimer, &t.token.address);
+    t.distributor
+        .record_holding_snapshot(&claimer, &t.token.address);
     let first_ts = t.env.ledger().timestamp();
 
     // Advance and attempt to re-record — should be a no-op.
     advance_ledger(&t.env, 500);
-    t.distributor.record_holding_snapshot(&claimer, &t.token.address);
+    t.distributor
+        .record_holding_snapshot(&claimer, &t.token.address);
 
     // The distribution window starts at first_ts.
     let deadline = t.env.ledger().timestamp() + 3600;
@@ -1433,14 +1461,18 @@ fn record_holding_snapshot_is_idempotent() {
         &Map::new(&t.env),
         &DistributionCategory::Regular,
     );
-    let dist = t.distributor.get_distribution(&id);
+    let _dist = t.distributor.get_distribution(&id);
 
     // The effective snapshot (first_ts) is ≤ dist.start_time, so the holder
     // is treated as full-period: should receive close to 100%.
-    advance_ledger(&t.env, 1);
+    advance_ledger(&t.env, 3600);
     let claimed = t.distributor.claim_dividend(&id, &claimer);
     // Full weight → ~995 net.
-    assert!(claimed > 900, "expected full-period payout, got {}", claimed);
+    assert!(
+        claimed > 900,
+        "expected full-period payout, got {}",
+        claimed
+    );
 
     let _ = first_ts; // silence unused warning
 }
@@ -1465,11 +1497,8 @@ fn no_lock_claim_gets_one_times_boost() {
     t.token.transfer(&t.admin, &claimer, &1_000_000i128); // 100% of supply
 
     // Set boost config: max_boost = 3×.
-    t.distributor.set_boost_config(
-        &t.admin,
-        &t.token.address,
-        &default_boost_config(3_000_000),
-    );
+    t.distributor
+        .set_boost_config(&t.admin, &t.token.address, &default_boost_config(3_000_000));
 
     let deadline = t.env.ledger().timestamp() + 86400;
     let id = t.distributor.create_distribution(
@@ -1494,11 +1523,8 @@ fn thirty_day_lock_gets_1_1x_boost() {
     let claimer = Address::generate(&t.env);
     t.token.transfer(&t.admin, &claimer, &1_000_000i128);
 
-    t.distributor.set_boost_config(
-        &t.admin,
-        &t.token.address,
-        &default_boost_config(3_000_000),
-    );
+    t.distributor
+        .set_boost_config(&t.admin, &t.token.address, &default_boost_config(3_000_000));
     // Register a 30-day lock duration.
     t.distributor
         .register_lock_duration(&claimer, &t.token.address, &BOOST_TIER_30D);
@@ -1528,11 +1554,8 @@ fn three_sixty_five_day_lock_gets_3x_boost() {
     t.token.transfer(&t.admin, &claimer, &1_000_000i128);
 
     // max_boost = 3×.
-    t.distributor.set_boost_config(
-        &t.admin,
-        &t.token.address,
-        &default_boost_config(3_000_000),
-    );
+    t.distributor
+        .set_boost_config(&t.admin, &t.token.address, &default_boost_config(3_000_000));
     t.distributor
         .register_lock_duration(&claimer, &t.token.address, &BOOST_TIER_365D);
 
@@ -1560,11 +1583,8 @@ fn boost_capped_at_max_boost() {
     t.token.transfer(&t.admin, &claimer, &1_000_000i128);
 
     // max_boost = 1.5× — lower than the 365-day tier of 3×.
-    t.distributor.set_boost_config(
-        &t.admin,
-        &t.token.address,
-        &default_boost_config(1_500_000),
-    );
+    t.distributor
+        .set_boost_config(&t.admin, &t.token.address, &default_boost_config(1_500_000));
     t.distributor
         .register_lock_duration(&claimer, &t.token.address, &BOOST_TIER_365D);
 
@@ -1596,22 +1616,16 @@ fn boost_config_update_takes_effect() {
     assert!(cfg_before.is_none());
 
     // Set config.
-    t.distributor.set_boost_config(
-        &t.admin,
-        &t.token.address,
-        &default_boost_config(3_000_000),
-    );
+    t.distributor
+        .set_boost_config(&t.admin, &t.token.address, &default_boost_config(3_000_000));
 
     let cfg_after = t.distributor.get_boost_config(&t.token.address);
     assert!(cfg_after.is_some());
     assert_eq!(cfg_after.unwrap().max_boost, 3_000_000);
 
     // Update to a lower max_boost.
-    t.distributor.set_boost_config(
-        &t.admin,
-        &t.token.address,
-        &default_boost_config(2_000_000),
-    );
+    t.distributor
+        .set_boost_config(&t.admin, &t.token.address, &default_boost_config(2_000_000));
     let cfg_updated = t.distributor.get_boost_config(&t.token.address);
     assert_eq!(cfg_updated.unwrap().max_boost, 2_000_000);
 }
@@ -1637,11 +1651,8 @@ fn claim_boosted_dividend_returns_correct_net_amount() {
     let claimer = Address::generate(&t.env);
     t.token.transfer(&t.admin, &claimer, &1_000_000i128);
 
-    t.distributor.set_boost_config(
-        &t.admin,
-        &t.token.address,
-        &default_boost_config(3_000_000),
-    );
+    t.distributor
+        .set_boost_config(&t.admin, &t.token.address, &default_boost_config(3_000_000));
     // 90-day lock → 1.5×
     t.distributor
         .register_lock_duration(&claimer, &t.token.address, &(90 * 24 * 3600u64));
@@ -1697,7 +1708,8 @@ fn add_supported_currency(t: &TestEnv, symbol: &Symbol) -> Address {
 fn min_distribution_amount_defaults_to_global_config() {
     let t = setup();
     assert_eq!(
-        t.distributor.get_min_distribution_amount(&t.currency_symbol),
+        t.distributor
+            .get_min_distribution_amount(&t.currency_symbol),
         1000
     );
 }
@@ -1708,7 +1720,8 @@ fn set_min_distribution_amount_overrides_global_default() {
     t.distributor
         .set_min_distribution_amount(&t.admin, &t.currency_symbol, &5000i128);
     assert_eq!(
-        t.distributor.get_min_distribution_amount(&t.currency_symbol),
+        t.distributor
+            .get_min_distribution_amount(&t.currency_symbol),
         5000
     );
 }
@@ -1726,11 +1739,8 @@ fn set_min_distribution_amount_requires_admin() {
 #[should_panic]
 fn set_min_distribution_amount_rejects_unsupported_currency() {
     let t = setup();
-    t.distributor.set_min_distribution_amount(
-        &t.admin,
-        &Symbol::new(&t.env, "UNKNOWN"),
-        &5000i128,
-    );
+    t.distributor
+        .set_min_distribution_amount(&t.admin, &Symbol::new(&t.env, "UNKNOWN"), &5000i128);
 }
 
 #[test]
@@ -1837,7 +1847,9 @@ fn multi_currency_distribution_is_atomic_when_an_amount_is_below_minimum() {
     // The first currency must not have been applied: no distribution exists
     // and the id counter is unchanged.
     assert_eq!(
-        t.distributor.get_active_distributions(&t.token.address).len(),
+        t.distributor
+            .get_active_distributions(&t.token.address)
+            .len(),
         0
     );
     let id = t.distributor.create_distribution(

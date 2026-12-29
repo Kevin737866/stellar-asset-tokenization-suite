@@ -17,7 +17,6 @@ import {
   Clock,
   CheckCircle2,
   XCircle,
-  AlertCircle,
   Loader2,
   Inbox,
   Download,
@@ -166,7 +165,10 @@ export default function TransactionHistory({ transactions, onOpenExplorer, isLoa
   }, [sortedTransactions, currentPage]);
 
   // Reset page on filter change
-  const handleFilterChange = useCallback((setter: Function, value: any) => {
+  const handleFilterChange = useCallback(<T,>(
+    setter: React.Dispatch<React.SetStateAction<T>>,
+    value: T
+  ) => {
     setter(value);
     setCurrentPage(1);
   }, []);

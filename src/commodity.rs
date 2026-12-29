@@ -3,6 +3,8 @@ use crate::asset_class_handlers::{
     validate_metadata_size, AssetClassError,
 };
 use crate::asset_factory::AssetConfig;
+#[cfg(target_arch = "wasm32")]
+use alloc::string::ToString;
 use soroban_sdk::{
     contracterror, contracttype, panic_with_error, Address, BytesN, Env, String, Symbol, Vec,
 };
@@ -86,7 +88,7 @@ pub fn create_commodity_config(
 
     // Issue #379: every commodity token references a physical lot, and that
     // lot must carry a provenance record.
-    if commodity_config.lot_id.to_string().len() == 0 {
+    if commodity_config.lot_id.to_string().is_empty() {
         panic_with_error!(&env, CommodityError::InvalidLotId);
     }
     if commodity_config.provenance_reference == BytesN::from_array(&env, &[0u8; 32]) {
@@ -110,15 +112,15 @@ pub fn create_commodity_config(
     let mut metadata = base_config.metadata;
     metadata.set(
         Symbol::new(&env, "commodity_type"),
-        String::from_str(&env, &commodity_config.commodity_type.to_string()),
+        crate::symbol_metadata(&env, &commodity_config.commodity_type),
     );
     metadata.set(
         Symbol::new(&env, "vault_location"),
-        String::from_str(&env, &commodity_config.vault_location.to_string()),
+        crate::symbol_metadata(&env, &commodity_config.vault_location),
     );
     metadata.set(
         Symbol::new(&env, "purity_grade"),
-        String::from_str(&env, &commodity_config.purity_grade.to_string()),
+        crate::symbol_metadata(&env, &commodity_config.purity_grade),
     );
     metadata.set(
         Symbol::new(&env, "redemption_window"),
@@ -174,7 +176,7 @@ pub fn create_agricultural_config(
     );
     metadata.set(
         Symbol::new(&env, "crop_type"),
-        String::from_str(&env, &agricultural_config.crop_type.to_string()),
+        crate::symbol_metadata(&env, &agricultural_config.crop_type),
     );
     metadata.set(
         Symbol::new(&env, "planting_date"),

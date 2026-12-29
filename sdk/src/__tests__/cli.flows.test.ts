@@ -20,7 +20,7 @@ import { promptCreatePool, promptLiquidate, runInteractive } from '../cli';
 
 // Stellar secret keys are 56 uppercase base-32 chars starting with 'S'
 const VALID_SECRET = 'SABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVW';
-const VALID_ADDRESS = 'GABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVW';
+const VALID_ADDRESS = 'GCFGDWBDKSATBV6H2GHFWGL5K6HGYTZETS6KHCGA35LMUMWB5MIHOV7K';
 const VALID_HASH = 'a'.repeat(64);
 
 function createMockRl(answers: string[]): readline.Interface {

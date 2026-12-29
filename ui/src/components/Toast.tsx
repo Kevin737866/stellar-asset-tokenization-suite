@@ -178,11 +178,13 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
 // Hook to convert contract errors to user-friendly messages
 export function useErrorTranslator() {
-  const translateError = useCallback((error: any): { title: string; message: string } => {
+  const translateError = useCallback((error: unknown): { title: string; message: string } => {
     if (!error) return { title: 'Unknown Error', message: 'An unexpected error occurred.' };
 
-    const code = error?.code;
-    const message = error?.message || '';
+    const errorObject = typeof error === 'object' ? error : null;
+    const code = errorObject && 'code' in errorObject ? errorObject.code : undefined;
+    const rawMessage = errorObject && 'message' in errorObject ? errorObject.message : undefined;
+    const message = typeof rawMessage === 'string' ? rawMessage : '';
 
     // Network errors
     if (code === 'NETWORK_ERROR' || message.includes('Network') || message.includes('fetch')) {

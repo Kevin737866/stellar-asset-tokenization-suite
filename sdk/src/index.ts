@@ -1,6 +1,14 @@
 // Main SDK exports
-import { Address } from 'stellar-sdk';
-import type { TransactionOptions } from './types';
+import { Address } from '@stellar/stellar-sdk';
+import {
+  parseJSON,
+  serializeBigInts,
+  stringifyJSON,
+  type DeploymentOptions,
+  type Portfolio,
+  type RWASDKConfig,
+  type TransactionOptions,
+} from './types';
 import { AssetFactory } from './assetFactory';
 import { TokenClient } from './tokenClient';
 import { DividendClient } from './dividendClient';
@@ -99,6 +107,8 @@ export {
     type InsuranceStatus,
     type MonitoringConfig
 } from './custodyMonitoring';
+
+export { EventStream, STREAM_EVENT_TYPES, eventMatchesFilter } from './eventStream';
 
 // Error exports — selective to avoid re-exporting RWASDKError class under the
 // same name as the RWASDKError interface that comes from `export * from './types'`.
@@ -813,7 +823,7 @@ export class BatchTransactionBuilder {
         // Serialize account lookup + build + send per source account so two
         // concurrent batches never allocate the same sequence number.
         return await this.sequenceAllocator.runExclusive(source, async () => {
-          const { SorobanRpc, TransactionBuilder, Operation } = await import('stellar-sdk');
+          const { SorobanRpc, TransactionBuilder, Operation } = await import('@stellar/stellar-sdk');
           const server = new SorobanRpc.Server(this.serverUrl);
           const account = await server.getAccount(source.toString());
 
@@ -973,7 +983,7 @@ export class BatchTransactionBuilder {
 export class StellarRWASDK {
   private config: RWASDKConfig;
   private logger: Logger;
-  
+
   // Client instances
   public assetFactory: AssetFactory;
   public complianceClient: ComplianceClient;
@@ -999,13 +1009,11 @@ export class StellarRWASDK {
     this.retryConfig = { ...defaultRetryConfig, ...(config.retry ?? {}) };
     this.logger = createLogger('StellarRWASDK');
     this.logger.info('Initializing SDK', { network: config.stellar.network, serverUrl: config.stellar.serverUrl });
-    
+
     // Initialize all clients
     this.assetFactory = new AssetFactory(
       config.stellar.serverUrl,
       config.contracts.assetFactory.toString(),
-      config.stellar.passphrase
-      config.contracts.assetFactory,
       config.stellar.passphrase,
       config.requestTimeoutMs
     );
@@ -1173,12 +1181,13 @@ export class StellarRWASDK {
     }
     this.logger.info('Updating SDK configuration', { newConfig: Object.keys(newConfig) });
     this.config = { ...this.config, ...newConfig };
-    
+
     // Reinitialize clients with new config
     this.assetFactory = new AssetFactory(
       this.config.stellar.serverUrl,
       this.config.contracts.assetFactory.toString(),
-      this.config.stellar.passphrase
+      this.config.stellar.passphrase,
+      this.config.requestTimeoutMs
     );
     this.complianceClient = new ComplianceClient(this.config);
     this.dividendClient = new DividendClient(this.config);
@@ -1202,15 +1211,19 @@ export class StellarRWASDK {
     protocolVersion: number;
   }> {
     try {
-      const server = new ((await import('stellar-sdk')) as any).Server(this.config.stellar.serverUrl);
-      const network = await server.network();
-      
+      const { SorobanRpc } = await import('@stellar/stellar-sdk');
+      const server = new SorobanRpc.Server(this.config.stellar.serverUrl);
+      const [network, latestLedger] = await Promise.all([
+        server.getNetwork(),
+        server.getLatestLedger(),
+      ]);
+
       return {
         network: this.config.stellar.network,
         serverUrl: this.config.stellar.serverUrl,
         horizonUrl: this.config.stellar.horizonUrl,
-        latestLedger: network.latestLedger,
-        protocolVersion: network.protocolVersion
+        latestLedger: latestLedger.sequence,
+        protocolVersion: latestLedger.protocolVersion,
       };
     } catch (error) {
       throw new NetworkError(`Failed to get network info: ${(error as Error).message}`);
@@ -1481,7 +1494,7 @@ export class StellarRWASDK {
     }
 
     try {
-      const sdkModule = await import('stellar-sdk');
+      const sdkModule = await import('@stellar/stellar-sdk');
       const ServerCtor = (sdkModule as any).SorobanRpc?.Server ?? (sdkModule as any).Server;
       const server = new ServerCtor(this.config.stellar.serverUrl);
       const simulation = await server.simulateTransaction(tx);
@@ -1550,7 +1563,7 @@ export class StellarRWASDK {
     params: EstimateParams = {},
     options: GasEstimationOptions = {},
   ): Promise<GasEstimate> {
-    const { SorobanRpc } = await import('stellar-sdk');
+    const { SorobanRpc } = await import('@stellar/stellar-sdk');
     const server = options.server ?? new SorobanRpc.Server(this.config.stellar.serverUrl);
     return estimateGas(operation, { ...params, ...options, server: server as any });
   }
@@ -1736,7 +1749,7 @@ export async function submitFeeBumpTransaction(
   }
 
   try {
-    const stellarSdk = await import('stellar-sdk');
+    const stellarSdk = await import('@stellar/stellar-sdk');
     let txToSubmit = innerTransaction;
 
     if (optIn) {
@@ -1829,7 +1842,7 @@ export function createStellarRWASDK(
   }
 ): StellarRWASDK {
   const config = STELLAR_NETWORKS[network];
-  
+
   const sdkConfig: RWASDKConfig = {
     stellar: {
       network,
@@ -1849,7 +1862,7 @@ export function createStellarRWASDK(
 // Utility functions
 export function isValidAddress(address: string): boolean {
   try {
-    const { Address: StellarAddress } = require('stellar-sdk');
+    const { Address: StellarAddress } = require('@stellar/stellar-sdk');
     new StellarAddress(address);
     return true;
   } catch {
@@ -1872,14 +1885,14 @@ export function formatAmount(amount: string | number, decimals: number = DEFAULT
   const divisor = safeBigInt(10) ** safeBigInt(decimals);
   const whole = num / divisor;
   const fractional = num % divisor;
-  
+
   if (fractional === 0n) {
     return whole.toString();
   }
-  
+
   const fractionalStr = fractional.toString().padStart(decimals, '0');
   const trimmedFractional = fractionalStr.replace(/0+$/, '');
-  
+
   return `${whole}.${trimmedFractional}`;
 }
 
@@ -1891,7 +1904,7 @@ export function parseAmount(amount: string, decimals: number = DEFAULT_DECIMALS)
   const wholeBigInt = safeBigInt(whole.replace(/[^0-9-]/g, '') || '0');
   const fractionalBigInt = fractional ? safeBigInt(fractional.padEnd(decimals, '0').slice(0, decimals)) : 0n;
   const divisor = safeBigInt(10) ** safeBigInt(decimals);
-  
+
   return (wholeBigInt * divisor + fractionalBigInt).toString();
 }
 
