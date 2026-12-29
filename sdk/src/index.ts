@@ -823,7 +823,7 @@ export class BatchTransactionBuilder {
         // Serialize account lookup + build + send per source account so two
         // concurrent batches never allocate the same sequence number.
         return await this.sequenceAllocator.runExclusive(source, async () => {
-          const { SorobanRpc, TransactionBuilder, Operation } = await import('stellar-sdk');
+          const { SorobanRpc, TransactionBuilder, Operation } = await import('@stellar/stellar-sdk');
           const server = new SorobanRpc.Server(this.serverUrl);
           const account = await server.getAccount(source.toString());
 
@@ -1014,8 +1014,6 @@ export class StellarRWASDK {
     this.assetFactory = new AssetFactory(
       config.stellar.serverUrl,
       config.contracts.assetFactory.toString(),
-      config.stellar.passphrase
-      config.contracts.assetFactory,
       config.stellar.passphrase,
       config.requestTimeoutMs
     );
@@ -1188,7 +1186,8 @@ export class StellarRWASDK {
     this.assetFactory = new AssetFactory(
       this.config.stellar.serverUrl,
       this.config.contracts.assetFactory.toString(),
-      this.config.stellar.passphrase
+      this.config.stellar.passphrase,
+      this.config.requestTimeoutMs
     );
     this.complianceClient = new ComplianceClient(this.config);
     this.dividendClient = new DividendClient(this.config);
@@ -1212,15 +1211,19 @@ export class StellarRWASDK {
     protocolVersion: number;
   }> {
     try {
-      const server = new ((await import('stellar-sdk')) as any).Server(this.config.stellar.serverUrl);
-      const network = await server.network();
+      const { SorobanRpc } = await import('@stellar/stellar-sdk');
+      const server = new SorobanRpc.Server(this.config.stellar.serverUrl);
+      const [network, latestLedger] = await Promise.all([
+        server.getNetwork(),
+        server.getLatestLedger(),
+      ]);
 
       return {
         network: this.config.stellar.network,
         serverUrl: this.config.stellar.serverUrl,
         horizonUrl: this.config.stellar.horizonUrl,
-        latestLedger: network.latestLedger,
-        protocolVersion: network.protocolVersion
+        latestLedger: latestLedger.sequence,
+        protocolVersion: latestLedger.protocolVersion,
       };
     } catch (error) {
       throw new NetworkError(`Failed to get network info: ${(error as Error).message}`);

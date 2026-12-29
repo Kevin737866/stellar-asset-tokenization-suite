@@ -361,7 +361,7 @@ fn seed_asset(
     env.as_contract(contract_id, || {
         let mut registry: Map<Symbol, AssetInfo> = env
             .storage()
-            .instance()
+            .persistent()
             .get(&Symbol::new(env, "registry"))
             .unwrap_or(Map::new(env));
 
@@ -385,7 +385,7 @@ fn seed_asset(
         );
 
         env.storage()
-            .instance()
+            .persistent()
             .set(&Symbol::new(env, "registry"), &registry);
     });
 }
@@ -589,7 +589,7 @@ fn query_assets_uses_a_default_page_size_of_20() {
 fn deploy_spec(env: &Env, token_contract: &Address, symbol: &str) -> crate::RwaDeploySpec {
     crate::RwaDeploySpec {
         token_contract: token_contract.clone(),
-        asset_name: Symbol::new(env, "Test Asset"),
+        asset_name: Symbol::new(env, "TestAsset"),
         asset_symbol: Symbol::new(env, symbol),
         total_supply: 1_000_000i128,
         decimals: 6,
@@ -645,9 +645,15 @@ fn symbol_lookup_is_case_insensitive_and_stores_normalized_symbol() {
 #[test]
 fn existing_uppercase_assets_are_not_affected() {
     let (env, _, contract_id, client) = setup_with_id();
-    seed_asset(&env, &contract_id, "LEGACY", AssetClass::RealEstate, 100, false);
+    seed_asset(
+        &env,
+        &contract_id,
+        "LEGACY",
+        AssetClass::RealEstate,
+        100,
+        false,
+    );
 
     let info = client.get_asset_info(&Symbol::new(&env, "legacy"));
     assert_eq!(info.symbol, Symbol::new(&env, "LEGACY"));
 }
-
