@@ -2,6 +2,7 @@ use soroban_sdk::{
     contracterror, contracttype, panic_with_error, Address, BytesN, Env, String, Symbol,
 };
 
+use crate::asset_class_handlers::{validate_metadata_keys, validate_metadata_size};
 use crate::asset_class_handlers::{
     set_legal_document_hash, validate_legal_document_hash, validate_metadata_size,
 };
@@ -66,6 +67,7 @@ pub fn create_ip_config(env: Env, base_config: AssetConfig, ip_config: IPConfig)
     }
 
     validate_metadata_size(&env, base_config.metadata.len(), 100);
+    validate_metadata_keys(&env, &base_config.metadata);
     validate_legal_document_hash(&env, &ip_config.legal_document_hash);
 
     let mut metadata = base_config.metadata;

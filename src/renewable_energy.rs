@@ -1,3 +1,5 @@
+use soroban_sdk::{contracterror, contracttype, Env, Symbol, panic_with_error, String};
+use crate::asset_class_handlers::validate_metadata_keys;
 use crate::asset_class_handlers::{set_legal_document_hash, validate_legal_document_hash};
 use crate::asset_factory::AssetConfig;
 use soroban_sdk::{contracterror, contracttype, panic_with_error, BytesN, Env, String, Symbol};
@@ -20,6 +22,13 @@ pub struct RECConfig {
     /// Issue #384: hash of the legal document backing this asset.
     pub legal_document_hash: BytesN<32>,
 }
+
+pub fn create_rec_config(
+    env: Env,
+    base_config: AssetConfig,
+    rec_config: RECConfig,
+) -> AssetConfig {
+    validate_metadata_keys(&env, &base_config.metadata);
 
 pub fn create_rec_config(env: Env, base_config: AssetConfig, rec_config: RECConfig) -> AssetConfig {
     let valid_sources = [

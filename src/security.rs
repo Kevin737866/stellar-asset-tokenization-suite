@@ -2,6 +2,7 @@ use crate::asset_class_handlers::{
     set_legal_document_hash, validate_legal_document_hash, validate_metadata_size, AssetClassError,
 };
 use crate::asset_factory::AssetConfig;
+use crate::asset_class_handlers::{AssetClassError, validate_metadata_keys, validate_metadata_size};
 use soroban_sdk::{
     contracterror, contracttype, panic_with_error, BytesN, Env, String, Symbol, Vec,
 };
@@ -41,6 +42,7 @@ pub fn create_security_config(
     security_config: SecurityConfig,
 ) -> AssetConfig {
     validate_metadata_size(&env, base_config.metadata.len(), 100);
+    validate_metadata_keys(&env, &base_config.metadata);
     validate_legal_document_hash(&env, &security_config.legal_document_hash);
 
     let valid_frameworks = Vec::from_array(

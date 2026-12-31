@@ -3,6 +3,7 @@ use crate::asset_class_handlers::{
     validate_metadata_size, AssetClassError,
 };
 use crate::asset_factory::AssetConfig;
+use crate::asset_class_handlers::{AssetClassError, validate_address_not_zero, validate_metadata_keys, validate_metadata_size};
 use soroban_sdk::{
     contracterror, contracttype, panic_with_error, Address, BytesN, Env, String, Symbol, Vec,
 };
@@ -82,6 +83,7 @@ pub fn create_commodity_config(
 ) -> AssetConfig {
     validate_address_not_zero(&env, &commodity_config.custody_vault);
     validate_metadata_size(&env, base_config.metadata.len(), 100);
+    validate_metadata_keys(&env, &base_config.metadata);
     validate_legal_document_hash(&env, &commodity_config.legal_document_hash);
 
     // Issue #379: every commodity token references a physical lot, and that
@@ -162,6 +164,7 @@ pub fn create_agricultural_config(
     }
 
     validate_metadata_size(&env, base_config.metadata.len(), 100);
+    validate_metadata_keys(&env, &base_config.metadata);
     validate_legal_document_hash(&env, &agricultural_config.legal_document_hash);
 
     let now = env.ledger().timestamp();

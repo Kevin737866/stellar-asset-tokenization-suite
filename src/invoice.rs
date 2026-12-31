@@ -3,6 +3,7 @@ use crate::asset_class_handlers::{
     validate_legal_document_hash, validate_metadata_size, AssetClassError,
 };
 use crate::asset_factory::AssetConfig;
+use crate::asset_class_handlers::{AssetClassError, validate_address_not_zero, validate_date_range, validate_metadata_keys, validate_metadata_size};
 use soroban_sdk::{
     contracterror, contracttype, panic_with_error, Address, BytesN, Env, String, Symbol, Vec,
 };
@@ -47,6 +48,7 @@ pub fn create_invoice_config(
     validate_date_range(&env, current_time, invoice_config.due_date);
     validate_address_not_zero(&env, &invoice_config.debtor_address);
     validate_metadata_size(&env, base_config.metadata.len(), 100);
+    validate_metadata_keys(&env, &base_config.metadata);
     validate_legal_document_hash(&env, &invoice_config.legal_document_hash);
 
     // Issue #380: the face value must be positive and the outstanding balance

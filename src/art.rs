@@ -3,6 +3,7 @@ use crate::asset_class_handlers::{
     validate_metadata_size, AssetClassError,
 };
 use crate::asset_factory::AssetConfig;
+use crate::asset_class_handlers::{AssetClassError, validate_address_not_zero, validate_metadata_keys, validate_metadata_size};
 use soroban_sdk::{
     contracterror, contracttype, panic_with_error, Address, BytesN, Env, String, Symbol,
 };
@@ -34,6 +35,7 @@ pub struct ArtConfig {
 pub fn create_art_config(env: Env, base_config: AssetConfig, art_config: ArtConfig) -> AssetConfig {
     validate_address_not_zero(&env, &art_config.authenticity_certificate);
     validate_metadata_size(&env, base_config.metadata.len(), 100);
+    validate_metadata_keys(&env, &base_config.metadata);
 
     // Issue #382: every artwork needs a provenance record.
     if art_config.provenance_hash == BytesN::from_array(&env, &[0u8; 32]) {

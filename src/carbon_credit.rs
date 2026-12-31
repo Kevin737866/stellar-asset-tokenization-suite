@@ -2,6 +2,7 @@ use crate::asset_class_handlers::{
     set_legal_document_hash, validate_legal_document_hash, validate_metadata_size, AssetClassError,
 };
 use crate::asset_factory::AssetConfig;
+use crate::asset_class_handlers::{AssetClassError, validate_metadata_keys, validate_metadata_size};
 use soroban_sdk::{
     contracterror, contracttype, panic_with_error, BytesN, Env, Map, String, Symbol, Vec,
 };
@@ -32,6 +33,7 @@ pub fn create_carbon_credit_config(
     carbon_config: CarbonCreditConfig,
 ) -> AssetConfig {
     validate_metadata_size(&env, base_config.metadata.len(), 100);
+    validate_metadata_keys(&env, &base_config.metadata);
     validate_legal_document_hash(&env, &carbon_config.legal_document_hash);
 
     let current_year = (env.ledger().timestamp() / 31536000) + 1970;
