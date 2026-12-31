@@ -11,7 +11,7 @@ use crate::{
     compliance_registry::{ComplianceRegistry, ComplianceRegistryClient, KYCStatus},
     rwa_token::{RWAToken, RWATokenClient},
     secondary_market::{SecondaryMarket, SecondaryMarketClient},
-    dividend_distributor::{DividendDistributor, DividendDistributorClient},
+    dividend_distributor::{DistributionCategory, DividendDistributor, DividendDistributorClient},
     custody_validator::{CustodyValidator, CustodyValidatorClient},
 };
 
@@ -409,6 +409,7 @@ fn gas_bench_claim_dividend() {
         &1_000_000i128,
         &(env.ledger().timestamp() + 86400 * 30),
         &Map::new(&env),
+        &DistributionCategory::Regular,
     );
 
     env.budget().reset_default();
@@ -439,6 +440,7 @@ fn gas_bench_create_distribution() {
         &1_000_000i128,
         &(env.ledger().timestamp() + 86400 * 30),
         &Map::new(&env),
+        &DistributionCategory::Regular,
     );
     let gas = get_gas_consumed(&env);
 

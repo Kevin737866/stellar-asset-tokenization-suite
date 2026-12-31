@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
+import { buildTransactionsExport } from './transactionExport';
 import {
   ChevronLeft,
   ChevronRight,
@@ -20,6 +21,7 @@ import {
   Loader2,
   Inbox,
   RefreshCw,
+  Download,
 } from 'lucide-react';
 
 // Transaction Types
@@ -84,6 +86,7 @@ export default function TransactionHistory({
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [dateRange, setDateRange] = useState<{ start: string; end: string }>({ start: '', end: '' });
   const [searchQuery, setSearchQuery] = useState('');
+  const [exportError, setExportError] = useState<string | null>(null);
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
@@ -186,6 +189,37 @@ export default function TransactionHistory({
       setSortDirection('desc');
     }
     setCurrentPage(1);
+  };
+
+  const getAriaSort = (field: typeof sortField): 'ascending' | 'descending' | 'none' => {
+    if (sortField !== field) return 'none';
+    return sortDirection === 'asc' ? 'ascending' : 'descending';
+  };
+
+  // Export the visible (filtered + sorted) transactions across all pages.
+  // A failed export only shows an error; it changes no table state.
+  const handleExport = () => {
+    setExportError(null);
+    try {
+      const file = buildTransactionsExport(sortedTransactions, { now: new Date() });
+      if (typeof document === 'undefined' || typeof URL === 'undefined' || !URL.createObjectURL) {
+        throw new Error('Browser download is not available in this environment.');
+      }
+      const blob = new Blob([file.content], { type: file.mimeType });
+      const url = URL.createObjectURL(blob);
+      try {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = file.filename;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    } catch (error) {
+      setExportError(error instanceof Error ? error.message : 'Could not export transactions.');
+    }
   };
 
   const formatDate = (date: Date) => {
@@ -329,11 +363,31 @@ export default function TransactionHistory({
         )}
       </div>
 
-      {/* Results Summary */}
-      <div className="text-sm text-gray-500">
-        {filteredTransactions.length} transaction{filteredTransactions.length !== 1 ? 's' : ''}
-        {filteredTransactions.length !== transactions.length && ` (filtered from ${transactions.length})`}
+      {/* Results Summary + Export */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="text-sm text-gray-500">
+          {filteredTransactions.length} transaction{filteredTransactions.length !== 1 ? 's' : ''}
+          {filteredTransactions.length !== transactions.length && ` (filtered from ${transactions.length})`}
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={handleExport}
+          disabled={sortedTransactions.length === 0}
+          title={`Export all ${sortedTransactions.length} visible transaction(s) as CSV`}
+          aria-label="Export visible transactions as CSV"
+        >
+          <Download className="h-4 w-4 mr-1" aria-hidden="true" />
+          Export CSV
+        </Button>
       </div>
+
+      {exportError && (
+        <p role="alert" className="text-sm text-red-500 dark:text-red-400">
+          {exportError}
+        </p>
+      )}
 
       {/* Empty State */}
       {sortedTransactions.length === 0 && !isLoading && (
@@ -352,44 +406,64 @@ export default function TransactionHistory({
       {sortedTransactions.length > 0 && (
         <>
           <div className="hidden md:block overflow-x-auto rounded-lg border">
-            <table className="w-full text-sm">
+            <table className="w-full text-sm" aria-label="Transaction history">
               <thead className="bg-gray-50 dark:bg-gray-800 border-b dark:border-gray-700">
                 <tr>
                   <th
-                    className="px-4 py-3 text-left font-semibold text-gray-600 cursor-pointer hover:text-gray-900"
-                    onClick={() => handleSort('type')}
+                    scope="col"
+                    aria-sort={getAriaSort('type')}
+                    className="px-4 py-3 text-left font-semibold text-gray-600"
                   >
-                    <div className="flex items-center gap-1">
-                      Type <ArrowUpDown className="h-3 w-3" />
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleSort('type')}
+                      className="flex items-center gap-1 hover:text-gray-900 dark:hover:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500 rounded"
+                    >
+                      Type <ArrowUpDown className="h-3 w-3" aria-hidden="true" />
+                    </button>
                   </th>
-                  <th className="px-4 py-3 text-left font-semibold text-gray-600">Token</th>
+                  <th scope="col" className="px-4 py-3 text-left font-semibold text-gray-600">Token</th>
                   <th
-                    className="px-4 py-3 text-right font-semibold text-gray-600 cursor-pointer hover:text-gray-900"
-                    onClick={() => handleSort('amount')}
+                    scope="col"
+                    aria-sort={getAriaSort('amount')}
+                    className="px-4 py-3 text-right font-semibold text-gray-600"
                   >
-                    <div className="flex items-center justify-end gap-1">
-                      Amount <ArrowUpDown className="h-3 w-3" />
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleSort('amount')}
+                      className="inline-flex items-center justify-end gap-1 w-full hover:text-gray-900 dark:hover:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500 rounded"
+                    >
+                      Amount <ArrowUpDown className="h-3 w-3" aria-hidden="true" />
+                    </button>
                   </th>
-                  <th className="px-4 py-3 text-left font-semibold text-gray-600">Counterparty</th>
+                  <th scope="col" className="px-4 py-3 text-left font-semibold text-gray-600">Counterparty</th>
                   <th
-                    className="px-4 py-3 text-left font-semibold text-gray-600 cursor-pointer hover:text-gray-900"
-                    onClick={() => handleSort('date')}
+                    scope="col"
+                    aria-sort={getAriaSort('date')}
+                    className="px-4 py-3 text-left font-semibold text-gray-600"
                   >
-                    <div className="flex items-center gap-1">
-                      Date <ArrowUpDown className="h-3 w-3" />
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleSort('date')}
+                      className="flex items-center gap-1 hover:text-gray-900 dark:hover:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500 rounded"
+                    >
+                      Date <ArrowUpDown className="h-3 w-3" aria-hidden="true" />
+                    </button>
                   </th>
                   <th
-                    className="px-4 py-3 text-center font-semibold text-gray-600 cursor-pointer hover:text-gray-900"
-                    onClick={() => handleSort('status')}
+                    scope="col"
+                    aria-sort={getAriaSort('status')}
+                    className="px-4 py-3 text-center font-semibold text-gray-600"
                   >
-                    <div className="flex items-center justify-center gap-1">
-                      Status <ArrowUpDown className="h-3 w-3" />
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleSort('status')}
+                      className="inline-flex items-center justify-center gap-1 w-full hover:text-gray-900 dark:hover:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500 rounded"
+                    >
+                      Status <ArrowUpDown className="h-3 w-3" aria-hidden="true" />
+                    </button>
                   </th>
-                  <th className="px-4 py-3 text-right font-semibold text-gray-600">Tx Hash</th>
+                  <th scope="col" className="px-4 py-3 text-right font-semibold text-gray-600">Tx Hash</th>
                 </tr>
               </thead>
               <tbody className="divide-y">
@@ -416,12 +490,14 @@ export default function TransactionHistory({
                       </td>
                       <td className="px-4 py-3 text-right">
                         <button
+                          type="button"
                           onClick={() => onOpenExplorer?.(tx.txHash)}
-                          className="text-blue-600 hover:text-blue-800 font-mono text-xs flex items-center justify-end gap-1 hover:underline"
+                          className="text-blue-600 hover:text-blue-800 font-mono text-xs flex items-center justify-end gap-1 hover:underline focus:outline-none focus:ring-2 focus:ring-blue-500 rounded"
                           title="View on Stellar Explorer"
+                          aria-label={`View transaction ${tx.txHash} on Stellar Explorer`}
                         >
                           {tx.txHash.slice(0, 8)}...{tx.txHash.slice(-6)}
-                          <ExternalLink className="h-3 w-3" />
+                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
                         </button>
                       </td>
                     </tr>

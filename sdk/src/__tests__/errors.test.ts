@@ -30,7 +30,10 @@ import {
   describeContractError,
   contractErrorToCode,
   fromContractError,
-  ERROR_DESCRIPTIONS
+  classifySimulationError,
+  classifyError,
+  ERROR_DESCRIPTIONS,
+  SUGGESTED_ACTIONS,
 } from '../errors';
 import { ErrorCode } from '../types';
 
@@ -428,5 +431,98 @@ describe('Error inheritance chain', () => {
     expect(new NetworkError()).toBeInstanceOf(Error);
     expect(new TransactionError()).toBeInstanceOf(Error);
     expect(new HorizonError(ErrorCode.TIMEOUT, 'test')).toBeInstanceOf(Error);
+  });
+});
+
+describe('classifySimulationError (Issue #394)', () => {
+  it('maps empty or missing result messages to SIMULATION_NO_RESULT', () => {
+    expect(classifySimulationError()).toBe(ErrorCode.SIMULATION_NO_RESULT);
+    expect(classifySimulationError('')).toBe(ErrorCode.SIMULATION_NO_RESULT);
+    expect(classifySimulationError('   ')).toBe(ErrorCode.SIMULATION_NO_RESULT);
+    expect(classifySimulationError('Simulation returned no result')).toBe(
+      ErrorCode.SIMULATION_NO_RESULT
+    );
+  });
+
+  it('maps contract errors to SIMULATION_CONTRACT_ERROR', () => {
+    expect(
+      classifySimulationError('HostError: Error(Contract, #8)')
+    ).toBe(ErrorCode.SIMULATION_CONTRACT_ERROR);
+    expect(classifySimulationError('contract error occurred')).toBe(
+      ErrorCode.SIMULATION_CONTRACT_ERROR
+    );
+  });
+
+  it('maps authorization errors to SIMULATION_AUTH_ERROR', () => {
+    expect(
+      classifySimulationError('HostError: Error(Auth, InvalidAction)')
+    ).toBe(ErrorCode.SIMULATION_AUTH_ERROR);
+    expect(classifySimulationError('Missing auth for account')).toBe(
+      ErrorCode.SIMULATION_AUTH_ERROR
+    );
+    expect(classifySimulationError('Unauthorized invocation')).toBe(
+      ErrorCode.SIMULATION_AUTH_ERROR
+    );
+  });
+
+  it('maps resource limit failures to SIMULATION_RESOURCE_LIMIT', () => {
+    expect(
+      classifySimulationError('budget exceeded: CPU instructions limit reached')
+    ).toBe(ErrorCode.SIMULATION_RESOURCE_LIMIT);
+    expect(classifySimulationError('storage footprint limit exceeded')).toBe(
+      ErrorCode.SIMULATION_RESOURCE_LIMIT
+    );
+  });
+
+  it('maps malformed or invalid transactions to SIMULATION_INVALID_TX', () => {
+    expect(classifySimulationError('malformed XDR envelope')).toBe(
+      ErrorCode.SIMULATION_INVALID_TX
+    );
+    expect(classifySimulationError('bad seq number')).toBe(
+      ErrorCode.SIMULATION_INVALID_TX
+    );
+  });
+
+  it('maps Soroban host traps to SIMULATION_HOST_ERROR', () => {
+    expect(
+      classifySimulationError('HostError: Error(WasmVm, Unreachable)')
+    ).toBe(ErrorCode.SIMULATION_HOST_ERROR);
+    expect(classifySimulationError('wasm trap during invoke')).toBe(
+      ErrorCode.SIMULATION_HOST_ERROR
+    );
+  });
+
+  it('falls back to SIMULATION_FAILED for unknown messages', () => {
+    expect(classifySimulationError('unexpected RPC failure')).toBe(
+      ErrorCode.SIMULATION_FAILED
+    );
+  });
+
+  it('provides descriptions and suggested actions for all simulation codes', () => {
+    const codes = [
+      ErrorCode.SIMULATION_FAILED,
+      ErrorCode.SIMULATION_NO_RESULT,
+      ErrorCode.SIMULATION_CONTRACT_ERROR,
+      ErrorCode.SIMULATION_HOST_ERROR,
+      ErrorCode.SIMULATION_AUTH_ERROR,
+      ErrorCode.SIMULATION_RESOURCE_LIMIT,
+      ErrorCode.SIMULATION_INVALID_TX,
+    ];
+    for (const code of codes) {
+      expect(ERROR_DESCRIPTIONS[code]).toBeTruthy();
+      expect(SUGGESTED_ACTIONS[code]).toBeTruthy();
+    }
+  });
+
+  it('classifies deterministic simulation failures as non-retryable', () => {
+    for (const code of [
+      ErrorCode.SIMULATION_CONTRACT_ERROR,
+      ErrorCode.SIMULATION_AUTH_ERROR,
+      ErrorCode.SIMULATION_RESOURCE_LIMIT,
+      ErrorCode.SIMULATION_INVALID_TX,
+    ]) {
+      const err = new RWASDKError(code, 'simulation failed');
+      expect(classifyError(err).retryable).toBe(false);
+    }
   });
 });
